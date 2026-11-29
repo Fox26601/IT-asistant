@@ -30,7 +30,7 @@ export type ChatMessage = {
 
 export type Session = {
   id: string;
-  channel: "telegram" | "web";
+  channel: "telegram" | "web" | "voice";
   externalUserId: string;
   status: "open" | "booked" | "closed";
   slots: DealSlots;

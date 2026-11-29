@@ -323,3 +323,90 @@ function stripLimitsText(value: unknown): unknown {
   }
   return next;
 }
+
+/** Voice-safe HornyFans perimeter (docs/voice/API.md on site). */
+
+export async function lookupCaller(phone: string): Promise<SiteApiResult> {
+  const q = encodeURIComponent(phone);
+  return siteFetch(`/api/sales-agent/caller-lookup?phone=${q}`);
+}
+
+export async function createCall(body: Record<string, unknown>): Promise<SiteApiResult> {
+  return siteFetch("/api/sales-agent/calls", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function postCallOutcome(
+  callId: string,
+  body: Record<string, unknown>
+): Promise<SiteApiResult> {
+  const id = encodeURIComponent(callId);
+  return siteFetch(`/api/sales-agent/calls/${id}/outcome`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function createTicket(body: Record<string, unknown>): Promise<SiteApiResult> {
+  return siteFetch("/api/sales-agent/tickets", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function enqueueOperator(body: {
+  call_id?: string;
+  ticket_id?: string;
+  reason?: string;
+}): Promise<SiteApiResult> {
+  return siteFetch("/api/sales-agent/operator-queue", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function createPaymentHandoff(body: {
+  call_id?: string;
+  ticket_id?: string;
+  intent?: string;
+  delivery?: string;
+  amount_usd_minor?: number;
+  checkout_path?: string;
+}): Promise<SiteApiResult> {
+  return siteFetch("/api/sales-agent/payment-handoff", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function getPaymentHandoff(id: string): Promise<SiteApiResult> {
+  const q = encodeURIComponent(id);
+  return siteFetch(`/api/sales-agent/payment-handoff/${q}`);
+}
+
+export async function createApproval(body: Record<string, unknown>): Promise<SiteApiResult> {
+  return siteFetch("/api/sales-agent/approvals", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function decideApproval(
+  id: string,
+  body: Record<string, unknown>
+): Promise<SiteApiResult> {
+  const q = encodeURIComponent(id);
+  return siteFetch(`/api/sales-agent/approvals/${q}/decide`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function appendSiteAudit(body: Record<string, unknown>): Promise<SiteApiResult> {
+  return siteFetch("/api/sales-agent/audit", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
