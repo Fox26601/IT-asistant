@@ -20,6 +20,11 @@ import {
   mailConfigured,
   mailStatus,
 } from "../../mail/corpMail.js";
+import { voiceTurnWebhook } from "../../messaging/voice/gateway.js";
+import {
+  isOwnerMailSuspended,
+  isVoiceSuspended,
+} from "../../sales-manager/control/supervisorPlane.js";
 import { createCorsMiddleware } from "../security/cors.js";
 import {
   authorizeWebhookSecret,
@@ -170,8 +175,16 @@ export function createWebApp() {
       hasSiteSecret: Boolean(config.siteWebhookSecret),
       escalationsApi,
       opsAlert: true,
+      voice: {
+        turnWebhook: true,
+        suspended: isVoiceSuspended(),
+      },
       mockCalendar: config.allowMock,
       mail: mailStatus(),
+      ownerMail: {
+        governance: true,
+        suspended: isOwnerMailSuspended(),
+      },
       /** @deprecated use mail — kept during Vercel migrate */
       smtp: mailStatus(),
       runtime: config.isVercel ? "vercel" : "node",
@@ -181,6 +194,22 @@ export function createWebApp() {
         publicBaseUrl: config.publicBaseUrl,
       },
     });
+  });
+
+  /**
+   * Voice media gateway → ConversationCore turn.
+   * Auth: x-webhook-secret. Body: messaging/voice/gateway VoiceTurnRequest.
+   */
+  app.post("/webhooks/voice-turn", async (c) => {
+    const rl = rateLimited(c, "voice-turn", 120, 60_000);
+    if (!rl.allowed) {
+      return c.json({ error: "rate_limited" }, 429);
+    }
+    if (!authorizeWebhookSecret(c)) return unauthorized(c);
+    if (isVoiceSuspended()) {
+      return c.json({ error: "voice_suspended" }, 503);
+    }
+    return voiceTurnWebhook(c);
   });
 
   /**
