@@ -105,6 +105,16 @@ export const config = {
   /** auto | starttls | ssl | plain — empty = auto (465→ssl, else starttls) */
   smtpTlsMode: required("SMTP_TLS_MODE", "auto").toLowerCase(),
   /**
+   * Second corp mailbox (kiniks@), SMTP only. Selected with mailbox=kiniks.
+   * Does not replace SMTP_*. Bare From. No display name.
+   */
+  kiniksSmtpHost: required("KINIKS_SMTP_HOST"),
+  kiniksSmtpPort: Number(required("KINIKS_SMTP_PORT", "465")) || 465,
+  kiniksSmtpTlsMode: required("KINIKS_SMTP_TLS_MODE", "ssl").toLowerCase(),
+  kiniksSmtpUser: required("KINIKS_SMTP_USER"),
+  kiniksSmtpPassword: required("KINIKS_SMTP_PASSWORD"),
+  kiniksSmtpFrom: required("KINIKS_SMTP_FROM"),
+  /**
    * Outbound From for Resend (and health display). Bare address only.
    * Falls back to SMTP_FROM. Do not set SMTP_FROM_NAME.
    */

@@ -19,6 +19,8 @@ import {
   sendCorpMail,
   mailConfigured,
   mailStatus,
+  kiniksSmtpConfigured,
+  resolveMailbox,
 } from "../../mail/corpMail.js";
 import { voiceTurnWebhook } from "../../messaging/voice/gateway.js";
 import {
@@ -278,7 +280,9 @@ export function createWebApp() {
 
   /**
    * One-off corp outbound mail (PayPal Support, ops).
-   * Auth: x-webhook-secret. Prefer RESEND_API_KEY; SMTP_* fallback. No SMTP_FROM_NAME.
+   * Auth: x-webhook-secret. Default mailbox: SMTP_* (Resend if configured).
+   * Optional mailbox: "default" | "kiniks". Unknown value is 400.
+   * No SMTP_FROM_NAME.
    */
   app.post("/webhooks/corp-mail", async (c) => {
     const rl = rateLimited(c, "corp-mail", 10, 60_000);
@@ -286,17 +290,6 @@ export function createWebApp() {
       return c.json({ error: "rate_limited" }, 429);
     }
     if (!authorizeWebhookSecret(c)) return unauthorized(c);
-    if (!mailConfigured()) {
-      return c.json(
-        {
-          error: "mail_not_configured",
-          detail:
-            "Prefer RESEND_API_KEY + MAIL_FROM (or SMTP_FROM). SMTP_* remains a fallback. Do not set SMTP_FROM_NAME.",
-          mail: mailStatus(),
-        },
-        503
-      );
-    }
 
     let body: {
       to?: string;
@@ -304,11 +297,23 @@ export function createWebApp() {
       text?: string;
       replyTo?: string;
       confirm?: string;
+      mailbox?: unknown;
     } = {};
     try {
       body = (await c.req.json()) as typeof body;
     } catch {
       return c.json({ error: "invalid json" }, 400);
+    }
+
+    const mailbox = resolveMailbox(body.mailbox);
+    if (!mailbox.ok) {
+      return c.json(
+        {
+          error: "unknown_mailbox",
+          detail: 'mailbox must be "default" or "kiniks". Omit it to use default.',
+        },
+        400
+      );
     }
     if (body.confirm !== "SEND") {
       return c.json(
@@ -323,18 +328,43 @@ export function createWebApp() {
       return c.json({ error: "to, subject, and text required" }, 400);
     }
 
+    if (mailbox.mailbox === "kiniks" && !kiniksSmtpConfigured()) {
+      return c.json(
+        {
+          error: "mail_not_configured",
+          detail:
+            "Kiniks SMTP is not configured. Set KINIKS_SMTP_HOST, KINIKS_SMTP_PORT, KINIKS_SMTP_TLS_MODE, KINIKS_SMTP_USER, KINIKS_SMTP_PASSWORD, KINIKS_SMTP_FROM.",
+          mail: mailStatus(),
+        },
+        503
+      );
+    }
+    if (mailbox.mailbox === "default" && !mailConfigured()) {
+      return c.json(
+        {
+          error: "mail_not_configured",
+          detail:
+            "Prefer RESEND_API_KEY + MAIL_FROM (or SMTP_FROM). SMTP_* remains a fallback. Do not set SMTP_FROM_NAME.",
+          mail: mailStatus(),
+        },
+        503
+      );
+    }
+
     try {
       const result = await sendCorpMail({
         to: body.to,
         subject: body.subject,
         text: body.text,
         replyTo: body.replyTo,
+        mailbox: mailbox.mailbox,
       });
       console.log(
-        `[corp-mail] provider=${result.provider} to=${body.to.trim()} subject=${body.subject.trim().slice(0, 80)} id=${result.messageId}`
+        `[corp-mail] mailbox=${mailbox.mailbox} provider=${result.provider} to=${body.to.trim()} subject=${body.subject.trim().slice(0, 80)} id=${result.messageId}`
       );
       return c.json({
         ok: true,
+        mailbox: mailbox.mailbox,
         messageId: result.messageId,
         provider: result.provider,
       });
