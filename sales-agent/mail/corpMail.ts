@@ -1,12 +1,31 @@
 import nodemailer from "nodemailer";
 import { config } from "../config/env.js";
 
+export const MAILBOXES = ["default", "kiniks"] as const;
+export type MailboxId = (typeof MAILBOXES)[number];
+
 export type CorpMailPayload = {
   to: string;
   subject: string;
   text: string;
   replyTo?: string;
+  /** Absent means the default SMTP_* / Resend profile. */
+  mailbox?: MailboxId;
 };
+
+/** Absent or blank selects default. Any other value is rejected. */
+export function resolveMailbox(
+  raw: unknown
+): { ok: true; mailbox: MailboxId } | { ok: false } {
+  if (raw == null) return { ok: true, mailbox: "default" };
+  if (typeof raw !== "string") return { ok: false };
+  const value = raw.trim();
+  if (!value) return { ok: true, mailbox: "default" };
+  if (value === "default" || value === "kiniks") {
+    return { ok: true, mailbox: value };
+  }
+  return { ok: false };
+}
 
 export type MailProvider = "resend" | "smtp";
 
@@ -52,7 +71,24 @@ export function mailStatus() {
       from: config.smtpFrom || null,
       tlsMode: config.smtpTlsMode,
     },
+    kiniks: {
+      configured: kiniksSmtpConfigured(),
+      host: config.kiniksSmtpHost || null,
+      port: config.kiniksSmtpPort,
+      user: config.kiniksSmtpUser || null,
+      from: config.kiniksSmtpFrom || null,
+      tlsMode: config.kiniksSmtpTlsMode,
+    },
   };
+}
+
+export function kiniksSmtpConfigured(): boolean {
+  return Boolean(
+    config.kiniksSmtpHost &&
+      config.kiniksSmtpUser &&
+      config.kiniksSmtpPassword &&
+      config.kiniksSmtpFrom
+  );
 }
 
 /** @deprecated use mailStatus — kept for older smoke scripts */
@@ -70,12 +106,41 @@ export function smtpStatus() {
   };
 }
 
-function useSecure(): boolean {
-  if (config.smtpTlsMode === "ssl") return true;
-  if (config.smtpTlsMode === "starttls" || config.smtpTlsMode === "plain") {
-    return false;
-  }
-  return config.smtpPort === 465;
+type SmtpSettings = {
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  from: string;
+  tlsMode: string;
+};
+
+function tlsSecure(tlsMode: string, port: number): boolean {
+  if (tlsMode === "ssl") return true;
+  if (tlsMode === "starttls" || tlsMode === "plain") return false;
+  return port === 465;
+}
+
+function defaultSmtpSettings(): SmtpSettings {
+  return {
+    host: config.smtpHost,
+    port: config.smtpPort,
+    user: config.smtpUser,
+    password: config.smtpPassword,
+    from: config.smtpFrom,
+    tlsMode: config.smtpTlsMode,
+  };
+}
+
+function kiniksSmtpSettings(): SmtpSettings {
+  return {
+    host: config.kiniksSmtpHost,
+    port: config.kiniksSmtpPort,
+    user: config.kiniksSmtpUser,
+    password: config.kiniksSmtpPassword,
+    from: config.kiniksSmtpFrom,
+    tlsMode: config.kiniksSmtpTlsMode,
+  };
 }
 
 async function sendViaResend(payload: CorpMailPayload): Promise<{
@@ -123,39 +188,38 @@ async function sendViaResend(payload: CorpMailPayload): Promise<{
   return { messageId: String(body.id || ""), provider: "resend" };
 }
 
-async function sendViaSmtp(payload: CorpMailPayload): Promise<{
+async function sendViaSmtp(
+  payload: CorpMailPayload,
+  settings: SmtpSettings,
+  suggestResend: boolean
+): Promise<{
   messageId: string;
   provider: "smtp";
 }> {
-  if (!smtpConfigured()) {
-    throw new Error(
-      "SMTP not configured. Set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM — or prefer RESEND_API_KEY + MAIL_FROM / SMTP_FROM."
-    );
-  }
   const to = payload.to.trim();
   const subject = payload.subject.trim();
   const text = payload.text.trim();
 
   const transporter = nodemailer.createTransport({
-    host: config.smtpHost,
-    port: config.smtpPort,
-    secure: useSecure(),
+    host: settings.host,
+    port: settings.port,
+    secure: tlsSecure(settings.tlsMode, settings.port),
     connectionTimeout: 20_000,
     greetingTimeout: 20_000,
     socketTimeout: 30_000,
     auth: {
-      user: config.smtpUser,
-      pass: config.smtpPassword,
+      user: settings.user,
+      pass: settings.password,
     },
   });
 
   try {
     const info = await transporter.sendMail({
-      from: config.smtpFrom,
+      from: settings.from,
       to,
       subject,
       text,
-      replyTo: payload.replyTo?.trim() || config.smtpFrom,
+      replyTo: payload.replyTo?.trim() || settings.from,
     });
     return { messageId: String(info.messageId || ""), provider: "smtp" };
   } catch (err) {
@@ -168,10 +232,11 @@ async function sendViaSmtp(payload: CorpMailPayload): Promise<{
       code === "ETIMEDOUT" ||
       /timeout|ETIMEDOUT|ECONNREFUSED/i.test(msg)
     ) {
+      const hint = suggestResend
+        ? " Serverless hosts often block outbound SMTP (25/465/587) — set RESEND_API_KEY and use Resend HTTP instead."
+        : "";
       throw new Error(
-        `SMTP connect failed (${config.smtpHost}:${config.smtpPort}, ${code || msg}). ` +
-          `Serverless hosts often block outbound SMTP (25/465/587) — set RESEND_API_KEY and use Resend HTTP instead. ` +
-          `Original: ${msg}`
+        `SMTP connect failed (${settings.host}:${settings.port}, ${code || msg}).${hint} Original: ${msg}`
       );
     }
     throw err;
@@ -188,6 +253,17 @@ export async function sendCorpMail(payload: CorpMailPayload): Promise<{
   if (!to || !subject || !text) {
     throw new Error("to, subject, and text are required");
   }
+
+  const mailbox = payload.mailbox ?? "default";
+  if (mailbox === "kiniks") {
+    if (!kiniksSmtpConfigured()) {
+      throw new Error(
+        "Kiniks SMTP not configured. Set KINIKS_SMTP_HOST, KINIKS_SMTP_PORT, KINIKS_SMTP_TLS_MODE, KINIKS_SMTP_USER, KINIKS_SMTP_PASSWORD, KINIKS_SMTP_FROM."
+      );
+    }
+    return sendViaSmtp(payload, kiniksSmtpSettings(), false);
+  }
+
   if (!mailConfigured()) {
     throw new Error(
       "Mail not configured. Prefer RESEND_API_KEY + MAIL_FROM (or SMTP_FROM). SMTP_* remains a fallback."
@@ -197,5 +273,5 @@ export async function sendCorpMail(payload: CorpMailPayload): Promise<{
   if (resendConfigured()) {
     return sendViaResend(payload);
   }
-  return sendViaSmtp(payload);
+  return sendViaSmtp(payload, defaultSmtpSettings(), true);
 }

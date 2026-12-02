@@ -14,6 +14,8 @@ import {
   sendCorpMail,
   mailConfigured,
   mailStatus,
+  kiniksSmtpConfigured,
+  resolveMailbox,
 } from "../mail/corpMail.js";
 
 function argValue(flag: string): string | undefined {
@@ -40,10 +42,17 @@ async function main() {
   const bodyFile = argValue("--body-file");
   const replyTo = argValue("--reply-to")?.trim();
   const dryRun = hasFlag("--dry-run");
+  const mailboxRaw = argValue("--mailbox");
+  const resolved = resolveMailbox(mailboxRaw);
+  if (!resolved.ok) {
+    console.error('mailbox must be "default" or "kiniks"');
+    process.exit(2);
+  }
+  const mailbox = resolved.mailbox;
 
   if (!to || !subject) {
     console.error(
-      "Usage: tsx scripts/send-corp-mail.ts --to ADDR --subject TEXT [--body-file PATH] [--reply-to ADDR] [--dry-run]"
+      "Usage: tsx scripts/send-corp-mail.ts --to ADDR --subject TEXT [--body-file PATH] [--reply-to ADDR] [--mailbox default|kiniks] [--dry-run]"
     );
     process.exit(2);
   }
@@ -60,8 +69,10 @@ async function main() {
     process.exit(2);
   }
 
+  const from =
+    mailbox === "kiniks" ? config.kiniksSmtpFrom : config.mailFrom;
   console.log("[corp-mail] status:", JSON.stringify(mailStatus()));
-  console.log(`[corp-mail] from=${config.mailFrom} to=${to}`);
+  console.log(`[corp-mail] mailbox=${mailbox} from=${from} to=${to}`);
   console.log(`[corp-mail] subject=${subject}`);
 
   if (dryRun) {
@@ -70,14 +81,18 @@ async function main() {
     process.exit(0);
   }
 
-  if (!mailConfigured()) {
+  const ready =
+    mailbox === "kiniks" ? kiniksSmtpConfigured() : mailConfigured();
+  if (!ready) {
     console.error(
-      "[corp-mail] not configured. Set RESEND_API_KEY + MAIL_FROM (preferred) or SMTP_* fallback."
+      mailbox === "kiniks"
+        ? "[corp-mail] kiniks SMTP not configured. Set KINIKS_SMTP_HOST, KINIKS_SMTP_PORT, KINIKS_SMTP_TLS_MODE, KINIKS_SMTP_USER, KINIKS_SMTP_PASSWORD, KINIKS_SMTP_FROM."
+        : "[corp-mail] not configured. Set RESEND_API_KEY + MAIL_FROM (preferred) or SMTP_* fallback."
     );
     process.exit(1);
   }
 
-  const result = await sendCorpMail({ to, subject, text, replyTo });
+  const result = await sendCorpMail({ to, subject, text, replyTo, mailbox });
   console.log(
     `[corp-mail] ok provider=${result.provider} messageId=${result.messageId}`
   );

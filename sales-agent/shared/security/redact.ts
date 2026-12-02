@@ -11,6 +11,7 @@ const SECRET_PATTERNS: RegExp[] = [
   /WEBHOOK_SECRET["'\s:=]+[^\s"',]+/gi,
   /CRON_SECRET["'\s:=]+[^\s"',]+/gi,
   /SMTP_PASSWORD["'\s:=]+[^\s"',]+/gi,
+  /KINIKS_SMTP_PASSWORD["'\s:=]+[^\s"',]+/gi,
   /GOOGLE_CLIENT_SECRET["'\s:=]+[^\s"',]+/gi,
   /GOOGLE_REFRESH_TOKEN["'\s:=]+[^\s"',]+/gi,
   /RESEND_API_KEY["'\s:=]+[^\s"',]+/gi,
