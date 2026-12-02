@@ -97,9 +97,9 @@ Repo: GitHub `Fox26601/IT-asistant` (**public**). Root directory: **`sales-agent
 | `TELEGRAM_WEBHOOK_SECRET` | long random string |
 | `GEMINI_API_KEY` | AI Studio |
 | `GEMINI_MODEL` | e.g. `gemini-2.5-flash` |
-| `WEBHOOK_SECRET` | same as site `SALES_AGENT_WEBHOOK_SECRET` |
+| `WEBHOOK_SECRET` | admin routes (`corp-mail`, `voice-turn`, `setup-telegram`); use a value different from `SITE_WEBHOOK_SECRET` |
 | `SITE_BASE_URL` | `https://symbolicpleasures.com` |
-| `SITE_WEBHOOK_SECRET` | same as `WEBHOOK_SECRET` if shared |
+| `SITE_WEBHOOK_SECRET` | same as site `SALES_AGENT_WEBHOOK_SECRET`; also guards `ops-alert`, `site-lead`, `site-message` |
 | `PUBLIC_BASE_URL` | `https://<project>.vercel.app` or custom host — **HTTPS**, **no trailing slash** |
 | `ALLOW_MOCK_INTEGRATIONS` | `true` until Calendar OAuth |
 | `RESEND_API_KEY` | from [resend.com](https://resend.com) (preferred mail) |

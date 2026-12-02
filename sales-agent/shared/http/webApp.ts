@@ -29,6 +29,7 @@ import {
 } from "../../sales-manager/control/supervisorPlane.js";
 import { createCorsMiddleware } from "../security/cors.js";
 import {
+  authorizeSiteWebhookSecret,
   authorizeWebhookSecret,
   unauthorized,
 } from "../security/webhookAuth.js";
@@ -223,7 +224,7 @@ export function createWebApp() {
     if (!rl.allowed) {
       return c.json({ error: "rate_limited" }, 429);
     }
-    if (!authorizeWebhookSecret(c)) return unauthorized(c);
+    if (!authorizeSiteWebhookSecret(c)) return unauthorized(c);
 
     let body: {
       severity?: string;
@@ -385,7 +386,7 @@ export function createWebApp() {
     if (!rl.allowed) {
       return c.json({ error: "rate_limited" }, 429);
     }
-    if (!authorizeWebhookSecret(c)) return unauthorized(c);
+    if (!authorizeSiteWebhookSecret(c)) return unauthorized(c);
 
     let body: LeadBody = {};
     try {
@@ -492,7 +493,7 @@ export function createWebApp() {
     if (!rl.allowed) {
       return c.json({ error: "rate_limited" }, 429);
     }
-    if (!authorizeWebhookSecret(c)) return unauthorized(c);
+    if (!authorizeSiteWebhookSecret(c)) return unauthorized(c);
     let body: { sessionId?: string; message?: string } = {};
     try {
       body = (await c.req.json()) as { sessionId?: string; message?: string };

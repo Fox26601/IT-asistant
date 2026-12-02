@@ -32,6 +32,14 @@ export function authorizeWebhookSecret(
   return safeEqual(header, expected);
 }
 
+/**
+ * Site <-> agent routes (ops-alert, site-lead, site-message) use SITE_WEBHOOK_SECRET,
+ * the same value as the site's SALES_AGENT_WEBHOOK_SECRET. Admin routes keep WEBHOOK_SECRET.
+ */
+export function authorizeSiteWebhookSecret(c: HeaderReq): boolean {
+  return authorizeWebhookSecret(c, config.siteWebhookSecret);
+}
+
 export function unauthorized(c: Context) {
   return c.json({ error: "unauthorized" }, 401);
 }
