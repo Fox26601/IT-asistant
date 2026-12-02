@@ -107,6 +107,8 @@ Repo: GitHub `Fox26601/IT-asistant` (**public**). Root directory: **`sales-agent
 | `CRON_SECRET` | random; Cron sends `Authorization: Bearer …` |
 | `SMTP_*` | optional fallback only — often blocked on serverless |
 
+Outgoing mail is signed by the team (brand sign-off), never with a personal name, unless the request explicitly names the signer. The rule lives in `SIGNOFF_POLICY` (`sales-manager/agent/prompts.ts`) and in [`AGENTS.md`](../AGENTS.md); `/webhooks/corp-mail` and `npm run mail:send` send the body as given.
+
 Do **not** set `SMTP_FROM_NAME`.
 
 5. Redeploy → `GET https://…/health` → `ok: true`; details (`runtime`, integrations) via `GET /health/details` with `x-webhook-secret`
@@ -215,7 +217,7 @@ Do **not** set `SMTP_FROM_NAME`. Verify the sending domain (or Resend onboarding
 ```bash
 npm run mail:send -- --to you@example.com \
   --subject "IT-asistant mail smoke" \
-  --body-file scripts/paypal-support-draft.txt
+  --body-file ./body.txt
 
 curl -X POST "$PUBLIC_BASE_URL/webhooks/corp-mail" \
   -H "Content-Type: application/json" \
