@@ -3,6 +3,7 @@
  * Telephony/STT/TTS vendors are abstracted; business brain stays ConversationCore.
  */
 import type { Context } from "hono";
+import { redactSecrets } from "../../shared/security/redact.js";
 import {
   handleConversationTurn,
   voiceShortenReply,
@@ -226,7 +227,7 @@ export async function voiceTurnWebhook(c: Context) {
     const result = await handleVoiceTurn(body);
     return c.json({ ok: true, ...result });
   } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    return c.json({ error: "voice_turn_failed", detail: detail.slice(0, 200) }, 500);
+    console.error("[voice-turn] failed", redactSecrets(err));
+    return c.json({ error: "voice_turn_failed" }, 500);
   }
 }

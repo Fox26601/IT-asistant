@@ -60,11 +60,14 @@ export function createClientBot(): Bot {
       } catch (err) {
         console.error("[owner] persist failed", redactSecrets(err));
       }
+      const envMatches = config.ownerChatId === String(chatId);
       await ctx.reply(
         [
           "Owner chat registered for notifies.",
           `chat_id=${chatId}`,
-          "Also set OWNER_TELEGRAM_CHAT_ID on Vercel (Project → Settings → Environment Variables) so it survives redeploy.",
+          envMatches
+            ? "OWNER_TELEGRAM_CHAT_ID already matches this chat."
+            : "Also set OWNER_TELEGRAM_CHAT_ID on Vercel (Project → Settings → Environment Variables) so it survives redeploy.",
         ].join("\n")
       );
     } catch (err) {
@@ -79,8 +82,34 @@ export function createClientBot(): Bot {
     }
   });
 
+  const startClientFlow = async (ctx: Context, payload: string | undefined) => {
+    const userId = String(ctx.from?.id || ctx.chat?.id);
+    const session = await getOrCreateOpenSession("telegram", userId, {
+      contact: ctx.from?.username ? `@${ctx.from.username}` : undefined,
+      clientName: [ctx.from?.first_name, ctx.from?.last_name]
+        .filter(Boolean)
+        .join(" "),
+    });
+    if (payload?.startsWith("web_")) {
+      const note = `Linked from web lead ${payload}`;
+      const notes = session.slots.notes || "";
+      if (!notes.split("\n").some((line) => line.trim() === note)) {
+        session.slots.notes = `${notes}\n${note}`.trim();
+        await saveSession(session);
+      }
+    }
+    const result = await handleUserTurn(
+      session,
+      "Client opened the bot with /start. Greet briefly and start qualifying their booking needs."
+    );
+    await ctx.reply(result.reply);
+  };
+
+  bot.command("client", (ctx) => startClientFlow(ctx, undefined));
+
   bot.command("start", async (ctx) => {
-    const forceClient = ctx.match?.toString().trim() === "client";
+    const payload = ctx.match?.toString().trim();
+    const forceClient = payload === "client";
     if (isOwnerSender(ctx) && !forceClient) {
       if (ctx.chat?.type !== "private") {
         await ctx.reply("Run /start in a private chat with this bot.");
@@ -100,29 +129,12 @@ export function createClientBot(): Bot {
             : "This chat is not registered for notifies yet — send /owner.",
           "/owner — register this chat for notifies",
           "/status — current session",
-          "/start client — try the client flow",
+          "/client — try the client flow",
         ].join("\n")
       );
       return;
     }
-    const userId = String(ctx.from?.id || ctx.chat?.id);
-    const session = await getOrCreateOpenSession("telegram", userId, {
-      contact: ctx.from?.username ? `@${ctx.from.username}` : undefined,
-      clientName: [ctx.from?.first_name, ctx.from?.last_name]
-        .filter(Boolean)
-        .join(" "),
-    });
-    const payload = ctx.match?.toString().trim();
-    if (payload?.startsWith("web_")) {
-      session.slots.notes =
-        `${session.slots.notes || ""}\nLinked from web lead ${payload}`.trim();
-      await saveSession(session);
-    }
-    const result = await handleUserTurn(
-      session,
-      "Client opened the bot with /start. Greet briefly and start qualifying their booking needs."
-    );
-    await ctx.reply(result.reply);
+    await startClientFlow(ctx, payload);
   });
 
   bot.command("status", async (ctx) => {
