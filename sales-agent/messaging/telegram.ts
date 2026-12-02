@@ -17,22 +17,53 @@ import {
   resolveOwnerChatId,
   setOwnerChatOverride,
 } from "./ownerChat.js";
+import {
+  OWNER_TEXT_NOTICE,
+  metaOwnerModeStore,
+  routeIncoming,
+  type OwnerModeStore,
+} from "./ownerMode.js";
 import { authorizeTelegramSecretToken } from "../shared/security/webhookAuth.js";
 import { redactSecrets } from "../shared/security/redact.js";
 
-function isOwnerSender(ctx: Context): boolean {
-  const fromId = ctx.from?.id;
-  return Boolean(
-    config.ownerUserId && fromId && String(fromId) === config.ownerUserId
-  );
-}
 
 function safeWebhookLogUrl(): string {
   return `${config.publicBaseUrl}/telegram/webhook/…`;
 }
 
-export function createClientBot(): Bot {
-  const bot = new Bot(config.telegramToken);
+export type ClientBotDeps = {
+  token?: string;
+  ownerUserId?: string;
+  ownerMode?: OwnerModeStore;
+  /** Runs one buyer turn for an incoming message. */
+  clientTurn?: (ctx: Context, text: string) => Promise<void>;
+  /** Starts the buyer flow for /start and /client. */
+  clientStart?: (ctx: Context, payload: string | undefined) => Promise<void>;
+};
+
+export function createClientBot(deps: ClientBotDeps = {}): Bot {
+  const bot = new Bot(deps.token ?? config.telegramToken);
+  const ownerUserId = deps.ownerUserId ?? config.ownerUserId;
+  const ownerMode = deps.ownerMode ?? metaOwnerModeStore;
+  const clientTurn = deps.clientTurn ?? processText;
+
+  const isOwnerSender = (ctx: Context): boolean => {
+    const fromId = ctx.from?.id;
+    return Boolean(ownerUserId && fromId && String(fromId) === ownerUserId);
+  };
+
+  /** True when the owner notice was sent and the buyer dialogue must not run. */
+  const ownerNoticeSent = async (ctx: Context): Promise<boolean> => {
+    const owner = isOwnerSender(ctx);
+    const route = routeIncoming({
+      isOwner: owner,
+      isPrivate: ctx.chat?.type === "private",
+      clientMode: owner ? await ownerMode.isClient() : false,
+    });
+    if (route === "client") return false;
+    await ctx.reply(OWNER_TEXT_NOTICE);
+    return true;
+  };
 
   /** Owner: DM /owner → saves your user chat.id for ops/lead notifies. */
   bot.command("owner", async (ctx) => {
@@ -40,7 +71,7 @@ export function createClientBot(): Bot {
       const chatId = ctx.chat?.id;
       const fromId = ctx.from?.id;
       // Fail closed: without a configured owner user id nobody can rebind notifies.
-      if (!config.ownerUserId || !fromId || String(fromId) !== config.ownerUserId) {
+      if (!ownerUserId || !fromId || String(fromId) !== ownerUserId) {
         console.warn("[owner] rejected /owner from non-owner");
         return;
       }
@@ -82,7 +113,7 @@ export function createClientBot(): Bot {
     }
   });
 
-  const startClientFlow = async (ctx: Context, payload: string | undefined) => {
+  const defaultClientStart = async (ctx: Context, payload: string | undefined) => {
     const userId = String(ctx.from?.id || ctx.chat?.id);
     const session = await getOrCreateOpenSession("telegram", userId, {
       contact: ctx.from?.username ? `@${ctx.from.username}` : undefined,
@@ -105,6 +136,11 @@ export function createClientBot(): Bot {
     await ctx.reply(result.reply);
   };
 
+  const startClientFlow = async (ctx: Context, payload: string | undefined) => {
+    if (isOwnerSender(ctx)) await ownerMode.setClient(true);
+    await (deps.clientStart ?? defaultClientStart)(ctx, payload);
+  };
+
   bot.command("client", (ctx) => startClientFlow(ctx, undefined));
 
   bot.command("start", async (ctx) => {
@@ -115,6 +151,7 @@ export function createClientBot(): Bot {
         await ctx.reply("Run /start in a private chat with this bot.");
         return;
       }
+      await ownerMode.setClient(false);
       let registered = false;
       try {
         registered = (await resolveOwnerChatId()) === String(ctx.chat.id);
@@ -151,10 +188,12 @@ export function createClientBot(): Bot {
 
   bot.on("message:text", async (ctx) => {
     if (ctx.message.text.startsWith("/")) return;
-    await processText(ctx, ctx.message.text);
+    if (await ownerNoticeSent(ctx)) return;
+    await clientTurn(ctx, ctx.message.text);
   });
 
   bot.on("message:photo", async (ctx) => {
+    if (await ownerNoticeSent(ctx)) return;
     const photos = ctx.message.photo;
     const best = photos[photos.length - 1];
     const file = await ctx.api.getFile(best.file_id);
@@ -170,10 +209,11 @@ export function createClientBot(): Bot {
     const userText = caption
       ? `[Photo] ${description}\nClient caption: ${caption}`
       : `[Photo] ${description}`;
-    await processText(ctx, userText);
+    await clientTurn(ctx, userText);
   });
 
   async function handleAudio(ctx: Context) {
+    if (await ownerNoticeSent(ctx)) return;
     const voice = ctx.message?.voice || ctx.message?.audio;
     if (!voice) return;
     const file = await ctx.api.getFile(voice.file_id);
@@ -187,7 +227,7 @@ export function createClientBot(): Bot {
     const buf = Buffer.from(await res.arrayBuffer());
     const ext = file.file_path.split(".").pop() || "ogg";
     const transcript = await transcribeAudio(buf, `voice.${ext}`);
-    await processText(ctx, `[Voice transcript] ${transcript}`);
+    await clientTurn(ctx, `[Voice transcript] ${transcript}`);
   }
 
   bot.on("message:voice", handleAudio);

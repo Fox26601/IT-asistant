@@ -12,6 +12,23 @@ import {
   type Session,
 } from "../db/sessions.js";
 import { SYSTEM_PROMPT, SLOT_CHECKLIST } from "./prompts.js";
+import {
+  checkoutLine,
+  disallowedMentions,
+  formatGrounding,
+  groundedReplySchema,
+  groundingInstruction,
+  loadGrounding,
+  mentionedNames,
+  type FormatGrounding,
+  type Grounding,
+} from "./grounding.js";
+import {
+  CREATOR_FORMATS,
+  isCreatorFormat,
+  selectCreators,
+  shapeCatalogForModel,
+} from "../creators.js";
 import { createDealEvent } from "../googleCalendar.js";
 import { notifyOwnerDeal } from "../../messaging/ownerNotify.js";
 import {
@@ -53,7 +70,13 @@ const functionDeclarations: FunctionDeclaration[] = [
         page: { type: SchemaType.STRING },
         orderId: { type: SchemaType.STRING },
         customsRequestId: { type: SchemaType.STRING },
-        meetingType: { type: SchemaType.STRING },
+        meetingType: {
+          type: SchemaType.STRING,
+          format: "enum",
+          enum: [...CREATOR_FORMATS],
+          description:
+            "Set as soon as the buyer's format is clear: personal = in-person meeting, webcam = online video session, customs = custom video order",
+        },
         service: { type: SchemaType.STRING },
         slot: { type: SchemaType.STRING },
         priceUsd: { type: SchemaType.STRING },
@@ -89,8 +112,26 @@ const functionDeclarations: FunctionDeclaration[] = [
   {
     name: "fetch_catalog",
     description:
-      "Load live catalog: prices, packages, creators, boundaries, booking_rules, customs. Call for any price/package/creator question.",
+      "Load live catalog: prices, packages, boundaries, booking_rules, customs, creators with available_formats. Call for any price/package question; use fetch_creators to decide who can be offered.",
     parameters: { type: SchemaType.OBJECT, properties: {} },
+  },
+  {
+    name: "fetch_creators",
+    description:
+      "Creators actually available for one format, from site data. Call before naming or offering any creator; offer only the creators it returns.",
+    parameters: {
+      type: SchemaType.OBJECT,
+      properties: {
+        format: {
+          type: SchemaType.STRING,
+          format: "enum",
+          enum: [...CREATOR_FORMATS],
+          description:
+            "personal = in-person meeting, webcam = online video session, customs = custom video order",
+        },
+      },
+      required: ["format"],
+    },
   },
   {
     name: "fetch_availability",
@@ -156,7 +197,7 @@ const functionDeclarations: FunctionDeclaration[] = [
   {
     name: "escalate_to_operator",
     description:
-      "Ask the site operator when catalog/policy lack an explicit answer. If not_available, fall back to /contact or booking CTAs.",
+      "Ask the site operator when catalog/policy lack an explicit answer. If not_available, point to the site links instead.",
     parameters: {
       type: SchemaType.OBJECT,
       properties: {
@@ -291,6 +332,88 @@ function siteToolPayload(result: SiteApiResult): Record<string, unknown> {
   };
 }
 
+const GROUNDING_FALLBACK =
+  "Не могу сейчас надёжно подобрать создателей, уточню у команды. / I can't reliably match creators right now, I'll check with the team.";
+
+async function composeGrounded(
+  input: {
+    systemInstruction: string;
+    contents: Content[];
+    draft: string;
+    allowed: string[];
+  },
+  feedback?: string
+): Promise<{ reply: string } | null> {
+  const model = getGemini().getGenerativeModel({
+    model: config.geminiModel,
+    systemInstruction: input.systemInstruction,
+    generationConfig: {
+      responseMimeType: "application/json",
+      responseSchema: groundedReplySchema(input.allowed),
+    },
+  });
+  const instruction = [
+    "Return the final buyer-facing message as JSON.",
+    "Keep the facts of your draft, but name only creators from the allowed list in the schema and avoid gendered wording for them.",
+    feedback || "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  try {
+    const res = await model.generateContent({
+      contents: [
+        ...input.contents,
+        { role: "model", parts: [{ text: input.draft }] },
+        { role: "user", parts: [{ text: instruction }] },
+      ],
+    });
+    const parsed = JSON.parse(res.response.text()) as { reply?: unknown };
+    const reply = typeof parsed.reply === "string" ? parsed.reply.trim() : "";
+    return reply ? { reply } : null;
+  } catch (err) {
+    console.error("[dialogue] grounded compose failed", err);
+    return null;
+  }
+}
+
+/**
+ * When a creator format is chosen and the draft names creators, the final
+ * answer is regenerated through a schema whose creator enum comes from site
+ * data. A draft that only names allowed creators is kept as is.
+ */
+async function groundCreatorMentions(
+  draft: string,
+  ctx: {
+    grounding: Grounding;
+    active: FormatGrounding;
+    systemInstruction: string;
+    contents: Content[];
+  }
+): Promise<string> {
+  const known = ctx.grounding.directory.map((e) => e.name);
+  if (!mentionedNames(draft, known).length) return draft;
+  if (!disallowedMentions(draft, ctx.grounding, ctx.active).length) return draft;
+
+  let feedback: string | undefined;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const composed = await composeGrounded(
+      {
+        systemInstruction: ctx.systemInstruction,
+        contents: ctx.contents,
+        draft,
+        allowed: ctx.active.allowed,
+      },
+      feedback
+    );
+    if (composed) {
+      const bad = disallowedMentions(composed.reply, ctx.grounding, ctx.active);
+      if (!bad.length) return composed.reply;
+      feedback = `Your previous answer named ${bad.join(", ")}, who is not available for ${ctx.active.format}. Do not name them.`;
+    }
+  }
+  return GROUNDING_FALLBACK;
+}
+
 export type TurnResult = {
   reply: string;
   session: Session;
@@ -324,9 +447,16 @@ export async function handleUserTurn(
     missingSlots(session.slots).join(", ") || "none"
   }`;
 
+  const grounding = await loadGrounding();
+  let active: FormatGrounding | null = formatGrounding(
+    grounding,
+    session.slots.meetingType
+  );
+  const systemInstruction = `${SYSTEM_PROMPT}\n\n${slotState}\n\n${groundingInstruction(grounding, active)}`;
+
   const model = getGemini().getGenerativeModel({
     model: config.geminiModel,
-    systemInstruction: `${SYSTEM_PROMPT}\n\n${slotState}`,
+    systemInstruction,
     tools: [{ functionDeclarations }],
   });
 
@@ -376,13 +506,27 @@ export async function handleUserTurn(
         let toolResult: Record<string, unknown> = {};
 
         if (name === "update_slots") {
-          session.slots = mergeSlots(session.slots, args as Partial<DealSlots>);
+          const patch = { ...args } as Partial<DealSlots>;
+          if (patch.meetingType !== undefined && !isCreatorFormat(patch.meetingType)) {
+            delete patch.meetingType;
+          }
+          session.slots = mergeSlots(session.slots, patch);
           await saveSession(session);
+          active = formatGrounding(grounding, session.slots.meetingType);
           toolResult = {
             ok: true,
             slots: session.slots,
             missing: missingSlots(session.slots),
+            ...(active ? { allowed_creators: active.allowed } : {}),
           };
+        } else if (name === "fetch_creators") {
+          if (!grounding.available || !isCreatorFormat(args.format)) {
+            toolResult = { ok: false, error: "creators_unavailable" };
+          } else {
+            const selection = selectCreators(grounding.directory, args.format);
+            active = formatGrounding(grounding, args.format);
+            toolResult = { ok: true, ...selection };
+          }
         } else if (name === "create_deal") {
           const missing = missingSlots(session.slots);
           if (args.confirm !== true) {
@@ -415,7 +559,8 @@ export async function handleUserTurn(
               htmlLink: event.htmlLink,
               mock: Boolean(event.mock),
               checkoutNote:
-                "Payment/checkout only on site paths /book, /customs, /browse",
+                "Payment/checkout happens on the website only. Use the links from the site facts, verbatim.",
+              site_links: grounding.links,
             };
           }
         } else if (name === "handoff_human") {
@@ -431,7 +576,18 @@ export async function handleUserTurn(
           });
           toolResult = { ok: true, handoff };
         } else if (name === "fetch_catalog") {
-          toolResult = siteToolPayload(await fetchCatalog());
+          const catalog = await fetchCatalog();
+          const raw =
+            catalog.ok && catalog.data && typeof catalog.data === "object"
+              ? (catalog.data as { catalog?: unknown }).catalog
+              : undefined;
+          const shaped = shapeCatalogForModel(raw, grounding.links);
+          toolResult = shaped
+            ? siteToolPayload({
+                ...catalog,
+                data: { ...(catalog.data as object), catalog: shaped },
+              })
+            : siteToolPayload(catalog);
         } else if (name === "fetch_availability") {
           const date = String(args.date || "").trim();
           if (!date) {
@@ -495,7 +651,7 @@ export async function handleUserTurn(
               toolResult = {
                 ...siteToolPayload(created),
                 fallback:
-                  "Tell buyer you cannot confirm from catalog; suggest /contact or /book|/customs|/browse. Do not promise a follow-up.",
+                  "Tell buyer you cannot confirm from catalog; point to the site links from the site facts. Do not promise a follow-up.",
               };
             } else {
               const escalationId = extractEscalationId(created.data);
@@ -549,9 +705,18 @@ export async function handleUserTurn(
     break;
   }
 
+  if (finalReply && active) {
+    finalReply = await groundCreatorMentions(finalReply, {
+      grounding,
+      active,
+      systemInstruction,
+      contents,
+    });
+  }
+
   if (!finalReply) {
     finalReply = booked
-      ? "Done — I registered your booking request. The host will confirm soon. Checkout stays on the website (/book or /customs)."
+      ? `Done — I registered your booking request. The host will confirm soon. ${checkoutLine(grounding.links)}`
       : handoff
         ? "Thanks — I’ve notified the host to continue this chat personally."
         : "Could you share a bit more about what you’re looking for and when?";
