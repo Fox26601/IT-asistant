@@ -27,6 +27,35 @@ export function resolveMailbox(
   return { ok: false };
 }
 
+const SINGLE_ADDRESS_RE = /^[^\s@<>(),;:"\\[\]]+@[^\s@<>(),;:"\\[\]]+\.[^\s@<>(),;:"\\[\]]+$/;
+const LINE_BREAK_RE = /[\r\n\u2028\u2029]/;
+const MAX_ADDRESS_LENGTH = 254;
+const MAX_SUBJECT_LENGTH = 300;
+
+/** Returns an error code, or null when recipient and header fields are safe. */
+export function validateCorpMailHeaders(
+  payload: Pick<CorpMailPayload, "to" | "subject" | "replyTo">
+): string | null {
+  const to = payload.to.trim();
+  if (LINE_BREAK_RE.test(payload.to) || !SINGLE_ADDRESS_RE.test(to) || to.length > MAX_ADDRESS_LENGTH) {
+    return "invalid_recipient";
+  }
+  if (LINE_BREAK_RE.test(payload.subject) || payload.subject.trim().length > MAX_SUBJECT_LENGTH) {
+    return "invalid_subject";
+  }
+  const rawReplyTo: unknown = payload.replyTo;
+  if (rawReplyTo !== undefined && rawReplyTo !== null && rawReplyTo !== "") {
+    if (typeof rawReplyTo !== "string" || LINE_BREAK_RE.test(rawReplyTo)) {
+      return "invalid_reply_to";
+    }
+    const replyTo = rawReplyTo.trim();
+    if (!SINGLE_ADDRESS_RE.test(replyTo) || replyTo.length > MAX_ADDRESS_LENGTH) {
+      return "invalid_reply_to";
+    }
+  }
+  return null;
+}
+
 export type MailProvider = "resend" | "smtp";
 
 export function resendConfigured(): boolean {
@@ -253,6 +282,8 @@ export async function sendCorpMail(payload: CorpMailPayload): Promise<{
   if (!to || !subject || !text) {
     throw new Error("to, subject, and text are required");
   }
+  const headerError = validateCorpMailHeaders(payload);
+  if (headerError) throw new Error(headerError);
 
   const mailbox = payload.mailbox ?? "default";
   if (mailbox === "kiniks") {
