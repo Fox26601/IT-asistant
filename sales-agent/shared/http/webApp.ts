@@ -157,7 +157,10 @@ export function createWebApp() {
   const app = new Hono();
   app.use("*", createCorsMiddleware());
 
-  app.get("/health", async (c) => {
+  app.get("/health", (c) => c.json({ ok: true }));
+
+  app.get("/health/details", async (c) => {
+    if (!authorizeWebhookSecret(c)) return unauthorized(c);
     let escalationsApi = false;
     try {
       const { escalationsAvailable } = await import(
