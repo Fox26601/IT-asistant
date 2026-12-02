@@ -109,7 +109,7 @@ Repo: GitHub `Fox26601/IT-asistant` (**public**). Root directory: **`sales-agent
 
 Do **not** set `SMTP_FROM_NAME`.
 
-5. Redeploy → `GET https://…/health` → `ok: true`, `runtime: "vercel"`
+5. Redeploy → `GET https://…/health` → `ok: true`; details (`runtime`, integrations) via `GET /health/details` with `x-webhook-secret`
 6. Register Telegram webhook once:
 
 ```bash
@@ -223,4 +223,4 @@ curl -X POST "$PUBLIC_BASE_URL/webhooks/corp-mail" \
   -d '{"to":"…","subject":"…","text":"…","confirm":"SEND"}'
 ```
 
-`GET /health` → `mail.configured` / `mail.provider` (`resend` \| `smtp`).
+`GET /health/details` (with `x-webhook-secret`) → `mail.configured` / `mail.provider` (`resend` \| `smtp`).
