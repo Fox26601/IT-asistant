@@ -2,6 +2,8 @@ import { Bot } from "grammy";
 import { config } from "../config/env.js";
 import type { DealSlots } from "../sales-manager/db/sessions.js";
 import { resolveOwnerChatId } from "./ownerChat.js";
+import { isOwnerTelegramId } from "../owner-assistant/ownerAuth.js";
+import { redactSecrets } from "../shared/security/redact.js";
 
 let bot: Bot | null = null;
 
@@ -30,6 +32,30 @@ async function sendOwner(text: string): Promise<"sent" | "logged" | "failed"> {
     return "sent";
   } catch (err) {
     console.error("[ownerNotify] sendMessage failed", err);
+    return "failed";
+  }
+}
+
+/**
+ * Owner-assistant pushes carry order data, so they go only to a private chat
+ * whose id is in the owner allowlist (never a group, never an unlisted chat).
+ */
+export async function sendOwnerPrivateText(
+  text: string
+): Promise<"sent" | "failed"> {
+  try {
+    const chatId = await resolveOwnerChatId();
+    if (!chatId || !config.telegramToken) return "failed";
+    if (!isOwnerTelegramId(chatId)) {
+      console.warn("[ownerNotify] owner chat is not in the owner allowlist");
+      return "failed";
+    }
+    const b = getBot();
+    if (!b) return "failed";
+    await b.api.sendMessage(chatId, text);
+    return "sent";
+  } catch (err) {
+    console.error("[ownerNotify] private send failed", redactSecrets(err));
     return "failed";
   }
 }

@@ -10,7 +10,7 @@
     "auth:google": "tsx bot/auth-google.ts",
     "mail:send": "tsx scripts/send-corp-mail.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test \"{sales-manager,messaging}/**/*.test.ts\""
+    "test": "node --import tsx --test \"{sales-manager,messaging,owner-assistant,shared}/**/*.test.ts\""
   },
   "engines": {
     "node": ">=22"

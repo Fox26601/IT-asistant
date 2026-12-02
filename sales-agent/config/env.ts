@@ -39,10 +39,37 @@ function isWeakSecret(value: string): boolean {
   return !v || v === "change-me" || v === "your_webhook_secret" || v === "your_telegram_webhook_secret";
 }
 
+/** Keeps positive numeric ids only; the legacy single id is merged in. */
+export function parseOwnerUserIds(csv: string, legacySingle = ""): string[] {
+  const out: string[] = [];
+  for (const raw of `${csv},${legacySingle}`.split(/[\s,;]+/)) {
+    const id = raw.trim();
+    if (/^[1-9][0-9]{0,14}$/.test(id) && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
 export const config = {
   telegramToken: required("TELEGRAM_BOT_TOKEN"),
   ownerChatId: required("OWNER_TELEGRAM_CHAT_ID"),
   ownerUserId: required("TELEGRAM_OWNER_USER_ID"),
+  /** Numeric Telegram user ids allowed to use the owner assistant (never @usernames). */
+  ownerUserIds: parseOwnerUserIds(
+    required("TELEGRAM_OWNER_USER_IDS"),
+    required("TELEGRAM_OWNER_USER_ID")
+  ),
+  /** Dedicated secret for the site's /api/owner/* (no fallback to other secrets). */
+  ownerApiSecret: required("OWNER_API_SECRET"),
+  /** Verifies site → agent owner events (HMAC-SHA256 over "<unix>.<body>"). */
+  ownerNotifyWebhookSecret: required("OWNER_NOTIFY_WEBHOOK_SECRET"),
+  ownerNotifyWebhookSecretPrev: required("OWNER_NOTIFY_WEBHOOK_SECRET_PREV"),
+  /** Render webhook signing secret (Svix "whsec_…"). */
+  renderDeployWebhookSecret: required("RENDER_DEPLOY_WEBHOOK_SECRET"),
+  /** Local time zone for the owner digest schedule. */
+  ownerDigestTz: required("OWNER_DIGEST_TZ", "Asia/Jerusalem"),
+  ownerDigestHour: Number(required("OWNER_DIGEST_HOUR", "9")) || 9,
+  /** Minimum gap between repeated reminders for the same stuck item. */
+  ownerStuckRemindHours: Number(required("OWNER_STUCK_REMIND_HOURS", "6")) || 6,
   botUsername: required("TELEGRAM_BOT_USERNAME"),
   telegramWebhookSecret:
     required("TELEGRAM_WEBHOOK_SECRET") ||

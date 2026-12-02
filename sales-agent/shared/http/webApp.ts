@@ -14,7 +14,11 @@ import {
 import {
   notifyOwnerLead,
   notifyOwnerOpsAlert,
+  sendOwnerPrivateText,
 } from "../../messaging/ownerNotify.js";
+import { handleOwnerEvent } from "../../owner-assistant/ownerEventHandler.js";
+import { handleRenderDeploy } from "../../owner-assistant/renderDeploy.js";
+import { pgEventStore } from "../../owner-assistant/stores.js";
 import {
   sendCorpMail,
   validateCorpMailHeaders,
@@ -281,6 +285,55 @@ export function createWebApp() {
     }
     opsAlertDedupe.set(fingerprint, now);
     return c.json({ ok: true, deduped: false, fingerprint });
+  });
+
+  /**
+   * Signed owner events from the site (payments, disputes, staff actions).
+   * Auth: HMAC-SHA256 over "<unix>.<body>" (X-Owner-Timestamp, X-Owner-Signature), ±300s.
+   */
+  app.post("/webhooks/owner-event", async (c) => {
+    const rl = rateLimited(c, "owner-event", 120, 60_000);
+    if (!rl.allowed) {
+      return c.json({ error: "rate_limited" }, 429);
+    }
+    const result = await handleOwnerEvent(
+      {
+        rawBody: await c.req.text(),
+        timestampHeader: c.req.header("x-owner-timestamp"),
+        signatureHeader: c.req.header("x-owner-signature"),
+      },
+      {
+        secrets: [
+          config.ownerNotifyWebhookSecret,
+          config.ownerNotifyWebhookSecretPrev,
+        ],
+        store: pgEventStore,
+        send: sendOwnerPrivateText,
+      }
+    );
+    return c.json(result.body, result.status as 200);
+  });
+
+  /** Render deploy status (Svix-signed webhook). */
+  app.post("/webhooks/render-deploy", async (c) => {
+    const rl = rateLimited(c, "render-deploy", 60, 60_000);
+    if (!rl.allowed) {
+      return c.json({ error: "rate_limited" }, 429);
+    }
+    const result = await handleRenderDeploy(
+      {
+        rawBody: await c.req.text(),
+        webhookId: c.req.header("webhook-id"),
+        timestampHeader: c.req.header("webhook-timestamp"),
+        signatureHeader: c.req.header("webhook-signature"),
+      },
+      {
+        secret: config.renderDeployWebhookSecret,
+        store: pgEventStore,
+        send: sendOwnerPrivateText,
+      }
+    );
+    return c.json(result.body, result.status as 200);
   });
 
   /**
