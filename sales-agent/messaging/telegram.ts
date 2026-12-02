@@ -28,7 +28,12 @@ export function createClientBot(): Bot {
     try {
       const chatId = ctx.chat?.id;
       const fromId = ctx.from?.id;
-      if (!chatId || ctx.chat.type !== "private" || !fromId) {
+      // Fail closed: without a configured owner user id nobody can rebind notifies.
+      if (!config.ownerUserId || !fromId || String(fromId) !== config.ownerUserId) {
+        console.warn("[owner] rejected /owner from non-owner");
+        return;
+      }
+      if (!chatId || ctx.chat.type !== "private") {
         await ctx.reply("Run /owner in a private chat with this bot.");
         return;
       }
@@ -155,12 +160,9 @@ export function mountTelegramWebhook(app: Hono, bot: Bot): string {
   const path = telegramWebhookPath();
   const handleUpdate = webhookCallback(bot, "std/http");
   app.post(path, async (c) => {
-    // Path already includes TELEGRAM_WEBHOOK_SECRET.
-    // When Telegram sends X-Telegram-Bot-Api-Secret-Token (after setWebhook),
-    // require it to match — reject spoofed headers without blocking the brief
-    // window before secret_token is registered on a fresh deploy.
-    const header = c.req.header("x-telegram-bot-api-secret-token")?.trim();
-    if (header && !authorizeTelegramSecretToken(c)) {
+    // Path already includes TELEGRAM_WEBHOOK_SECRET; the secret_token header
+    // registered via setWebhook is required in addition.
+    if (!authorizeTelegramSecretToken(c)) {
       return c.text("unauthorized", 401);
     }
     try {

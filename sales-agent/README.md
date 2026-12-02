@@ -28,7 +28,7 @@ npm install
 
 1. [@BotFather](https://t.me/BotFather) → `/newbot` → `TELEGRAM_BOT_TOKEN`
 2. `TELEGRAM_BOT_USERNAME` (without `@`)
-3. Message bot in **private** chat: `/owner` → bot replies with your user `chat_id`. Put that value in Vercel `OWNER_TELEGRAM_CHAT_ID` (must **not** be the bot’s own id — that causes 403 “bot can't send messages to the bot”). `/start` alone is for buyers.
+3. Set `TELEGRAM_OWNER_USER_ID` to your Telegram user id, then message bot in **private** chat: `/owner` → bot replies with your user `chat_id`. Put that value in Vercel `OWNER_TELEGRAM_CHAT_ID` (must **not** be the bot’s own id — that causes 403 “bot can't send messages to the bot”). `/start` alone is for buyers.
 4. Set `TELEGRAM_WEBHOOK_SECRET` to a long random string (webhook **path** + Telegram `secret_token` header)
 
 ### 2) Gemini
@@ -92,6 +92,7 @@ Repo: GitHub `Fox26601/IT-asistant` (**public**). Root directory: **`sales-agent
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | from BotFather |
 | `OWNER_TELEGRAM_CHAT_ID` | your user chat id from `/owner` (not the bot id) |
+| `TELEGRAM_OWNER_USER_ID` | Telegram user id allowed to run `/owner`; unset disables `/owner` |
 | `TELEGRAM_BOT_USERNAME` | without `@` |
 | `TELEGRAM_WEBHOOK_SECRET` | long random string |
 | `GEMINI_API_KEY` | AI Studio |
