@@ -12,9 +12,20 @@ import {
 import { handleUserTurn } from "../sales-manager/agent/dialogue.js";
 import { describePhoto } from "../shared/media/photo.js";
 import { transcribeAudio } from "../shared/media/audio.js";
-import { resolveBotId, setOwnerChatOverride } from "./ownerChat.js";
+import {
+  resolveBotId,
+  resolveOwnerChatId,
+  setOwnerChatOverride,
+} from "./ownerChat.js";
 import { authorizeTelegramSecretToken } from "../shared/security/webhookAuth.js";
 import { redactSecrets } from "../shared/security/redact.js";
+
+function isOwnerSender(ctx: Context): boolean {
+  const fromId = ctx.from?.id;
+  return Boolean(
+    config.ownerUserId && fromId && String(fromId) === config.ownerUserId
+  );
+}
 
 function safeWebhookLogUrl(): string {
   return `${config.publicBaseUrl}/telegram/webhook/…`;
@@ -69,6 +80,31 @@ export function createClientBot(): Bot {
   });
 
   bot.command("start", async (ctx) => {
+    const forceClient = ctx.match?.toString().trim() === "client";
+    if (isOwnerSender(ctx) && !forceClient) {
+      if (ctx.chat?.type !== "private") {
+        await ctx.reply("Run /start in a private chat with this bot.");
+        return;
+      }
+      let registered = false;
+      try {
+        registered = (await resolveOwnerChatId()) === String(ctx.chat.id);
+      } catch {
+        registered = false;
+      }
+      await ctx.reply(
+        [
+          "Owner mode.",
+          registered
+            ? "Notifies are delivered to this chat."
+            : "This chat is not registered for notifies yet — send /owner.",
+          "/owner — register this chat for notifies",
+          "/status — current session",
+          "/start client — try the client flow",
+        ].join("\n")
+      );
+      return;
+    }
     const userId = String(ctx.from?.id || ctx.chat?.id);
     const session = await getOrCreateOpenSession("telegram", userId, {
       contact: ctx.from?.username ? `@${ctx.from.username}` : undefined,
