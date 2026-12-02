@@ -17,6 +17,7 @@ import {
 } from "../../messaging/ownerNotify.js";
 import {
   sendCorpMail,
+  validateCorpMailHeaders,
   mailConfigured,
   mailStatus,
   kiniksSmtpConfigured,
@@ -330,6 +331,21 @@ export function createWebApp() {
     }
     if (!body.to?.trim() || !body.subject?.trim() || !body.text?.trim()) {
       return c.json({ error: "to, subject, and text required" }, 400);
+    }
+    if (
+      typeof body.to !== "string" ||
+      typeof body.subject !== "string" ||
+      typeof body.text !== "string"
+    ) {
+      return c.json({ error: "to, subject, and text must be strings" }, 400);
+    }
+    const headerError = validateCorpMailHeaders({
+      to: body.to,
+      subject: body.subject,
+      replyTo: body.replyTo,
+    });
+    if (headerError) {
+      return c.json({ error: headerError }, 400);
     }
 
     if (mailbox.mailbox === "kiniks" && !kiniksSmtpConfigured()) {
