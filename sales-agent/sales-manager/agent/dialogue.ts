@@ -330,20 +330,22 @@ export async function handleUserTurn(
     tools: [{ functionDeclarations }],
   });
 
-  const chat = model.startChat({
-    history: toGeminiHistory(session),
-  });
+  // Function responses are sent as role "user": the Gemini API rejects the
+  // "function" role that ChatSession.sendMessage assigns to them.
+  const contents: Content[] = [
+    ...toGeminiHistory(session),
+    { role: "user", parts: [{ text: userText }] },
+  ];
 
   let booked = false;
   let handoff: string | undefined;
   let finalReply = "";
-  let pendingParts: string | Part[] = userText;
 
-  async function sendWithRetry(parts: string | Part[]) {
+  async function sendWithRetry() {
     let lastErr: unknown;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        return await chat.sendMessage(parts);
+        return await model.generateContent({ contents });
       } catch (err) {
         lastErr = err;
         const msg = err instanceof Error ? err.message : String(err);
@@ -358,11 +360,15 @@ export async function handleUserTurn(
   }
 
   for (let round = 0; round < 6; round++) {
-    const result = await sendWithRetry(pendingParts);
+    const result = await sendWithRetry();
     const response = result.response;
     const calls = response.functionCalls?.() || [];
 
     if (calls.length) {
+      contents.push({
+        role: "model",
+        parts: response.candidates?.[0]?.content?.parts ?? [],
+      });
       const fnResponses: Part[] = [];
       for (const call of calls) {
         const name = call.name;
@@ -535,7 +541,7 @@ export async function handleUserTurn(
           },
         });
       }
-      pendingParts = fnResponses;
+      contents.push({ role: "user", parts: fnResponses });
       continue;
     }
 
