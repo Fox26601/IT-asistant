@@ -42,6 +42,7 @@ function isWeakSecret(value: string): boolean {
 export const config = {
   telegramToken: required("TELEGRAM_BOT_TOKEN"),
   ownerChatId: required("OWNER_TELEGRAM_CHAT_ID"),
+  ownerUserId: required("TELEGRAM_OWNER_USER_ID"),
   botUsername: required("TELEGRAM_BOT_USERNAME"),
   telegramWebhookSecret:
     required("TELEGRAM_WEBHOOK_SECRET") ||
