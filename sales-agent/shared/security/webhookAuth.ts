@@ -36,16 +36,15 @@ export function unauthorized(c: Context) {
   return c.json({ error: "unauthorized" }, 401);
 }
 
-/** Vercel Cron: Authorization Bearer CRON_SECRET, or platform cron header when secret unset. */
+/** Vercel Cron: Authorization Bearer CRON_SECRET; platform cron header only when no secret is configured. */
 export function authorizeCron(c: HeaderReq): boolean {
   const secret = config.cronSecret;
   if (!secret) {
     return c.req.header("x-vercel-cron") === "1";
   }
+  // x-vercel-cron is client-settable outside Vercel's edge, so it never substitutes for the secret.
   const auth = c.req.header("authorization") || "";
-  if (auth === `Bearer ${secret}`) return true;
-  if (c.req.header("x-vercel-cron") === "1") return true;
-  return false;
+  return safeEqual(auth, `Bearer ${secret}`);
 }
 
 /** Telegram Bot API secret_token header (set at setWebhook). */
