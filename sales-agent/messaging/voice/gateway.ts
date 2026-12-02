@@ -3,6 +3,7 @@
  * Telephony/STT/TTS vendors are abstracted; business brain stays ConversationCore.
  */
 import type { Context } from "hono";
+import { resolveSitePath } from "../../sales-manager/siteLinks.js";
 import { redactSecrets } from "../../shared/security/redact.js";
 import {
   handleConversationTurn,
@@ -161,7 +162,7 @@ export async function handleVoiceTurn(
         call_id: callId || undefined,
         intent: "booking",
         delivery: "sms",
-        checkout_path: "/book",
+        checkout_path: await resolveSitePath("book"),
       });
       if (hand.ok && hand.data && typeof hand.data === "object") {
         const hid = String(

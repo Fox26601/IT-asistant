@@ -447,7 +447,7 @@ export function createWebApp() {
           ? `Price USD: ${body.booking.price_usd}`
           : "",
         "Acknowledge the lead, ask the next qualifying question, and invite them to continue in Telegram if a bot username is configured.",
-        "Use fetch_catalog before stating any prices. Checkout CTAs: /book, /customs, /browse.",
+        "Use fetch_catalog before stating any prices. Point to checkout only with the links from the site facts.",
       ];
 
       const seed = seedParts.filter(Boolean).join("\n");

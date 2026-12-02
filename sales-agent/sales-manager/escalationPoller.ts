@@ -1,4 +1,5 @@
 import { config } from "../config/env.js";
+import { resolveSiteLinks } from "./siteLinks.js";
 import { getGemini } from "../shared/llm/gemini.js";
 import {
   listPendingEscalationIds,
@@ -169,8 +170,8 @@ export async function pollEscalationsOnce(): Promise<void> {
 
         for (const rec of targets) {
           if (rec.status === "delivered") continue;
-          const followUp =
-            "The host could not confirm that from our catalog. Please use /book or /contact on the site if you still want to continue.";
+          const links = await resolveSiteLinks();
+          const followUp = `The host could not confirm that from our catalog. If you still want to continue, please use the website: ${links.browse ?? links.book ?? config.siteBaseUrl}`;
           await deliverToSession({
             escalationId: rec.escalationId,
             sessionId: rec.sessionId,
