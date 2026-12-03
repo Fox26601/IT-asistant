@@ -19,7 +19,8 @@ import {
   unauthorized,
 } from "../security/webhookAuth.js";
 import { sendOwnerPrivateText } from "../../messaging/ownerNotify.js";
-import { fetchDigest, fetchStuck } from "../../owner-assistant/ownerApi.js";
+import { fetchDigest, fetchStuck, fetchSupportSummary } from "../../owner-assistant/ownerApi.js";
+import { formatSupportDigestLine } from "../../owner-assistant/supportDrafts.js";
 import { runDigestCron, runStuckCron } from "../../owner-assistant/scheduler.js";
 import { pgReminderStore } from "../../owner-assistant/stores.js";
 import { getMeta, setMeta } from "../db/pg.js";
@@ -99,6 +100,7 @@ export function createServerApp(): Hono {
         getMeta,
         setMeta,
         fetchDigest: (id, period) => fetchDigest(id, period),
+        fetchSupportLine: async (id) => formatSupportDigestLine(await fetchSupportSummary(id)),
         send: sendOwnerPrivateText,
       });
       return c.json({ ok: true, ...result });

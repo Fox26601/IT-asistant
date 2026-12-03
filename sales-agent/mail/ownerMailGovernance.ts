@@ -1,203 +1,240 @@
 /**
- * Governance layer over existing corpMail (Resend/SMTP).
- * Does not add a new mail transport — only policy, approvals, rate limits, audit.
+ * Policy layer in front of corpMail for owner-confirmed outbound mail.
+ * Transport stays in corpMail; this module decides whether a message may leave at all.
  */
-import { sendCorpMail, mailConfigured, type CorpMailPayload } from "./corpMail.js";
+import { createHash } from "node:crypto";
+import { config } from "../config/env.js";
+import { checkOwnerRateLimit } from "../shared/db/pg.js";
 import {
-  isOwnerMailSuspended,
-  requestApproval,
-} from "../sales-manager/control/supervisorPlane.js";
-import { appendSiteAudit } from "../sales-manager/siteApi.js";
+  kiniksSmtpConfigured,
+  mailConfigured,
+  sendCorpMail,
+  validateCorpMailHeaders,
+  type MailboxId,
+} from "./corpMail.js";
 
-export type SenderIdentity = "owner" | "support" | "billing" | "brand";
+export const OWNER_MAIL_SIGNOFF = "Symbolic Pleasures team";
+export const OWNER_MAIL_DEFAULT_MAILBOX: MailboxId = "kiniks";
 
-export type GovernedMailRequest = {
-  identity: SenderIdentity;
-  to: string;
-  subject: string;
-  text: string;
-  replyTo?: string;
-  templateClass?: string;
-  /** When true, require site approval before send. */
-  requiresApproval?: boolean;
-  requestedBy?: string;
-  /** Approved approval id from supervisor plane. */
-  approvalId?: string;
+const MAX_SUBJECT = 200;
+const MAX_BODY = 2500;
+const LINE_BREAK_RE = /[\r\n\u2028\u2029]/;
+const BODY_CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+const SINGLE_ADDRESS_RE = /^[^\s@<>(),;:"\\[\]]+@[^\s@<>(),;:"\\[\]]+\.[^\s@<>(),;:"\\[\]]+$/;
+
+export type MailRefusal =
+  | "disabled"
+  | "mailbox_unknown"
+  | "mailbox_not_configured"
+  | "attachments_forbidden"
+  | "invalid_recipient"
+  | "multiple_recipients"
+  | "header_injection"
+  | "invalid_subject"
+  | "invalid_body"
+  | "denylist"
+  | "rate_limited"
+  | "quota_unavailable";
+
+export type MailPolicy = {
+  enabled: boolean;
+  denyDomains: ReadonlySet<string>;
+  denyAddresses: ReadonlySet<string>;
+  hourlyLimit: number;
+  dailyLimit: number;
 };
 
-const allowDomains = new Set<string>();
-const denyDomains = new Set<string>(["example-blocked.test"]);
-const denyExact = new Set<string>();
+export type OwnerMailRequest = {
+  mailbox: unknown;
+  to: unknown;
+  subject: unknown;
+  body: unknown;
+  /** Present only so that any attempt to attach something is rejected explicitly. */
+  attachments?: unknown;
+  cc?: unknown;
+  bcc?: unknown;
+};
 
-const rateBuckets = new Map<string, { count: number; resetAt: number }>();
-const RATE_LIMIT = 20;
-const RATE_WINDOW_MS = 60 * 60 * 1000;
-
-const allowedTemplates = new Set([
-  "support_reply",
-  "billing_notice",
-  "ops_notice",
-  "generic",
-]);
-
-export function configureMailAllowlist(domains: string[]): void {
-  allowDomains.clear();
-  for (const d of domains) {
-    const x = d.trim().toLowerCase();
-    if (x) allowDomains.add(x);
+export function parseDenyList(csv: string): Pick<MailPolicy, "denyDomains" | "denyAddresses"> {
+  const denyDomains = new Set<string>();
+  const denyAddresses = new Set<string>();
+  for (const raw of csv.split(/[\s,;]+/)) {
+    const entry = raw.trim().toLowerCase();
+    if (!entry) continue;
+    if (entry.includes("@")) denyAddresses.add(entry);
+    else denyDomains.add(entry.replace(/^\.+/, ""));
   }
+  return { denyDomains, denyAddresses };
 }
 
-export function configureMailDenylist(domains: string[], exact: string[] = []): void {
-  denyDomains.clear();
-  denyExact.clear();
-  for (const d of domains) {
-    const x = d.trim().toLowerCase();
-    if (x) denyDomains.add(x);
-  }
-  for (const e of exact) {
-    const x = e.trim().toLowerCase();
-    if (x) denyExact.add(x);
-  }
+export function currentMailPolicy(): MailPolicy {
+  return {
+    enabled: config.ownerMailEnabled,
+    ...parseDenyList(config.ownerMailDeny),
+    hourlyLimit: config.ownerMailHourlyLimit,
+    dailyLimit: config.ownerMailDailyLimit,
+  };
 }
 
-function domainOf(email: string): string {
-  const at = email.lastIndexOf("@");
-  if (at < 0) return "";
-  return email.slice(at + 1).toLowerCase();
+export function isKnownMailbox(value: unknown): value is MailboxId {
+  return value === "kiniks" || value === "default";
 }
 
-function rateOk(key: string): boolean {
-  const now = Date.now();
-  const cur = rateBuckets.get(key);
-  if (!cur || now >= cur.resetAt) {
-    rateBuckets.set(key, { count: 1, resetAt: now + RATE_WINDOW_MS });
-    return true;
-  }
-  if (cur.count >= RATE_LIMIT) return false;
-  cur.count += 1;
+export function mailboxConfigured(mailbox: MailboxId): boolean {
+  return mailbox === "kiniks" ? kiniksSmtpConfigured() : mailConfigured();
+}
+
+/** Lowercase, trimmed address used for hashing and sending; rejects nothing by itself. */
+export function normalizeAddress(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+/** sha256 over "mailbox|to|subject|body"; the subject must not contain "|" so fields stay unambiguous. */
+export function mailContentHash(mailbox: string, to: string, subject: string, body: string): string {
+  return createHash("sha256").update(`${mailbox}|${to}|${subject}|${body}`, "utf8").digest("hex");
+}
+
+export function sanitizeSubject(raw: string): string {
+  return raw.replace(/\|/g, "/").replace(/\s+/g, " ").trim();
+}
+
+export function normalizeBody(raw: string): string {
+  return raw.replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function domainOf(address: string): string {
+  const at = address.lastIndexOf("@");
+  return at < 0 ? "" : address.slice(at + 1);
+}
+
+function hasValue(v: unknown): boolean {
+  if (v === undefined || v === null || v === "") return false;
+  if (Array.isArray(v)) return v.length > 0;
   return true;
 }
 
-export type GovernedMailResult =
-  | { ok: true; messageId: string; provider: string }
-  | {
-      ok: false;
-      error:
-        | "suspended"
-        | "not_configured"
-        | "denylist"
-        | "allowlist"
-        | "rate_limited"
-        | "template_forbidden"
-        | "approval_required"
-        | "send_failed";
-      detail?: string;
-      approval_id?: string;
-    };
+/** Pure policy check; returns the first violated rule or null. */
+export function checkMailRequest(req: OwnerMailRequest, policy: MailPolicy): MailRefusal | null {
+  if (!policy.enabled) return "disabled";
+  if (!isKnownMailbox(req.mailbox)) return "mailbox_unknown";
+  if (hasValue(req.attachments)) return "attachments_forbidden";
+  if (hasValue(req.cc) || hasValue(req.bcc)) return "multiple_recipients";
 
-/**
- * Send on behalf of owner/brand only after policy checks.
- * Sensitive classes without approvalId create a pending approval and refuse send.
- */
-export async function sendGovernedOwnerMail(
-  req: GovernedMailRequest
-): Promise<GovernedMailResult> {
-  if (isOwnerMailSuspended()) {
-    return { ok: false, error: "suspended" };
-  }
-  if (!mailConfigured()) {
-    return { ok: false, error: "not_configured" };
-  }
+  if (typeof req.to !== "string") return "invalid_recipient";
+  if (LINE_BREAK_RE.test(req.to)) return "header_injection";
+  if (typeof req.subject !== "string") return "invalid_subject";
+  if (LINE_BREAK_RE.test(req.subject)) return "header_injection";
 
-  const to = req.to.trim().toLowerCase();
+  const to = req.to.trim();
+  if (/[,;]/.test(to) || /\s/.test(to) || (to.match(/@/g)?.length ?? 0) > 1) {
+    return "multiple_recipients";
+  }
+  if (!SINGLE_ADDRESS_RE.test(to) || to.length > 254) return "invalid_recipient";
+  if (validateCorpMailHeaders({ to, subject: req.subject }) !== null) return "invalid_recipient";
+
   const subject = req.subject.trim();
-  const text = req.text.trim();
-  if (!to || !subject || !text) {
-    return { ok: false, error: "send_failed", detail: "missing_fields" };
+  if (!subject || subject.length > MAX_SUBJECT) return "invalid_subject";
+
+  if (typeof req.body !== "string") return "invalid_body";
+  const body = req.body.trim();
+  if (!body || body.length > MAX_BODY || BODY_CONTROL_RE.test(body)) return "invalid_body";
+
+  const addr = normalizeAddress(to);
+  if (policy.denyAddresses.has(addr)) return "denylist";
+  const domain = domainOf(addr);
+  for (const denied of policy.denyDomains) {
+    if (domain === denied || domain.endsWith(`.${denied}`)) return "denylist";
+  }
+  return null;
+}
+
+export function refusalTextRu(code: MailRefusal | "send_failed" | "not_configured"): string {
+  switch (code) {
+    case "disabled":
+      return "Отправка писем выключена (OWNER_MAIL_ENABLED=false).";
+    case "mailbox_unknown":
+      return "Неизвестный ящик отправителя.";
+    case "mailbox_not_configured":
+    case "not_configured":
+      return "Ящик отправителя не настроен на сервере.";
+    case "attachments_forbidden":
+      return "Вложения запрещены.";
+    case "invalid_recipient":
+      return "Некорректный адрес получателя.";
+    case "multiple_recipients":
+      return "Разрешён ровно один получатель.";
+    case "header_injection":
+      return "Перевод строки в адресе или теме запрещён.";
+    case "invalid_subject":
+      return "Некорректная тема письма.";
+    case "invalid_body":
+      return "Некорректный текст письма.";
+    case "denylist":
+      return "Получатель в списке запрета.";
+    case "rate_limited":
+      return "Лимит писем исчерпан (час или сутки). Повтори позже.";
+    case "quota_unavailable":
+      return "Не удалось проверить лимит писем. Отправка отменена.";
+    default:
+      return "Письмо не отправлено: ошибка почтового провайдера.";
+  }
+}
+
+/** Short non-sensitive error code for audit; provider messages are never forwarded. */
+export function classifySendError(err: unknown): string {
+  const text = err instanceof Error ? `${(err as { code?: string }).code ?? ""} ${err.message}` : String(err);
+  if (/timeout|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|connect failed/i.test(text)) return "provider_unreachable";
+  if (/auth|credential|535|401|403/i.test(text)) return "provider_auth";
+  if (/reject|invalid|550|553|422|400/i.test(text)) return "provider_rejected";
+  return "provider_error";
+}
+
+export type GovernedSendDeps = {
+  policy?: MailPolicy;
+  quota?: (bucketKey: string, limit: number, windowSeconds: number) => Promise<boolean>;
+  send?: typeof sendCorpMail;
+  configured?: (mailbox: MailboxId) => boolean;
+};
+
+export type GovernedSendResult =
+  | { ok: true; messageId: string; provider: string }
+  | { ok: false; error: MailRefusal | "send_failed" | "not_configured"; detail?: string };
+
+/** Runs the policy, consumes the Postgres quota, then hands the message to the transport. */
+export async function sendGovernedOwnerMail(
+  req: OwnerMailRequest,
+  deps: GovernedSendDeps = {}
+): Promise<GovernedSendResult> {
+  const policy = deps.policy ?? currentMailPolicy();
+  const refusal = checkMailRequest(req, policy);
+  if (refusal) return { ok: false, error: refusal };
+
+  const mailbox = req.mailbox as MailboxId;
+  if (!(deps.configured ?? mailboxConfigured)(mailbox)) {
+    return { ok: false, error: "mailbox_not_configured" };
   }
 
-  const template = (req.templateClass || "generic").trim() || "generic";
-  if (!allowedTemplates.has(template)) {
-    return { ok: false, error: "template_forbidden", detail: template };
-  }
-
-  if (denyExact.has(to) || denyDomains.has(domainOf(to))) {
-    await appendSiteAudit({
-      actor: req.requestedBy || "system",
-      role: "system",
-      event_type: "mail.governance_denylist",
-      subject_type: "email",
-      subject_id: to,
-      payload: { identity: req.identity, template },
-    });
-    return { ok: false, error: "denylist" };
-  }
-  if (allowDomains.size > 0 && !allowDomains.has(domainOf(to))) {
-    return { ok: false, error: "allowlist" };
-  }
-
-  const rateKey = `${req.identity}:${domainOf(to)}:${template}`;
-  if (!rateOk(rateKey)) {
-    return { ok: false, error: "rate_limited" };
-  }
-
-  const needsApproval =
-    req.requiresApproval === true ||
-    req.identity === "owner" ||
-    template === "billing_notice";
-
-  if (needsApproval && !req.approvalId) {
-    const approval = await requestApproval({
-      actionType: "send_owner_mail",
-      requestedBy: req.requestedBy || "voice_agent",
-      requestedRole: "voice_agent",
-      subjectType: "email",
-      subjectId: to,
-      reason: subject.slice(0, 200),
-      payload: {
-        identity: req.identity,
-        template,
-        to,
-      },
-    });
-    let approvalId = "";
-    if (approval.ok && approval.data && typeof approval.data === "object") {
-      approvalId = String(
-        (approval.data as { approval?: { id?: string } }).approval?.id || ""
-      );
+  const quota = deps.quota ?? checkOwnerRateLimit;
+  try {
+    if (!(await quota("owner_mail:hour", policy.hourlyLimit, 3600))) {
+      return { ok: false, error: "rate_limited" };
     }
-    return {
-      ok: false,
-      error: "approval_required",
-      approval_id: approvalId || undefined,
-    };
+    if (!(await quota("owner_mail:day", policy.dailyLimit, 86400))) {
+      return { ok: false, error: "rate_limited" };
+    }
+  } catch {
+    return { ok: false, error: "quota_unavailable" };
   }
 
   try {
-    const payload: CorpMailPayload = {
-      to,
-      subject,
-      text,
-      replyTo: req.replyTo,
-    };
-    const sent = await sendCorpMail(payload);
-    await appendSiteAudit({
-      actor: req.requestedBy || "system",
-      role: "system",
-      event_type: "mail.sent",
-      subject_type: "email",
-      subject_id: to,
-      payload: {
-        identity: req.identity,
-        template,
-        provider: sent.provider,
-        approval_id: req.approvalId || null,
-      },
+    const sent = await (deps.send ?? sendCorpMail)({
+      mailbox,
+      to: normalizeAddress(req.to as string),
+      subject: (req.subject as string).trim(),
+      text: (req.body as string).trim(),
     });
     return { ok: true, messageId: sent.messageId, provider: sent.provider };
   } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    return { ok: false, error: "send_failed", detail: detail.slice(0, 300) };
+    return { ok: false, error: "send_failed", detail: classifySendError(err) };
   }
 }

@@ -72,6 +72,12 @@ export const config = {
   ownerStuckRemindHours: Number(required("OWNER_STUCK_REMIND_HOURS", "6")) || 6,
   /** Phase 2 write actions & callbacks gate; must be explicitly "true" to enable buttons and /pause. */
   ownerAssistantEnabled: required("OWNER_ASSISTANT_ENABLED", "false") === "true",
+  /** Phase 3 kill-switch: owner-confirmed mail and support replies are sent only when explicitly "true". */
+  ownerMailEnabled: required("OWNER_MAIL_ENABLED", "false") === "true",
+  /** Comma list; entries with "@" deny one address, others deny a whole domain. */
+  ownerMailDeny: required("OWNER_MAIL_DENY_DOMAINS", "example-blocked.test"),
+  ownerMailHourlyLimit: Number(required("OWNER_MAIL_HOURLY_LIMIT", "10")) || 10,
+  ownerMailDailyLimit: Number(required("OWNER_MAIL_DAILY_LIMIT", "30")) || 30,
   botUsername: required("TELEGRAM_BOT_USERNAME"),
   telegramWebhookSecret:
     required("TELEGRAM_WEBHOOK_SECRET") ||

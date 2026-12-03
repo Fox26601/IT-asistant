@@ -1,4 +1,4 @@
-import { Bot, Context, webhookCallback } from "grammy";
+import { Bot, Context, InlineKeyboard, webhookCallback } from "grammy";
 import type { Hono } from "hono";
 import {
   config,
@@ -27,6 +27,7 @@ import {
 import { authorizeTelegramSecretToken } from "../shared/security/webhookAuth.js";
 import { redactSecrets } from "../shared/security/redact.js";
 import { isOwnerPrivateContext } from "../owner-assistant/ownerAuth.js";
+import { shortRef } from "../owner-assistant/textSafety.js";
 import {
   fetchDigest,
   fetchHealth,
@@ -51,6 +52,20 @@ import {
   handleOwnerPauseCommand,
   type OwnerWriteDeps,
 } from "../owner-assistant/actionCallbacks.js";
+import {
+  defaultOwnerMailDeps,
+  handleMailCallback,
+  handleMailCommand,
+  orderMailButtonData,
+  type OwnerMailDeps,
+} from "../owner-assistant/mailFlow.js";
+import {
+  defaultOwnerSupportDeps,
+  handleReplyCommand,
+  handleSupportCallback,
+  handleSupportCommand,
+  type OwnerSupportDeps,
+} from "../owner-assistant/supportFlow.js";
 
 /** Read-only data sources behind the owner commands; replaced in tests. */
 export type OwnerReads = {
@@ -81,6 +96,8 @@ export type ClientBotDeps = {
   ownerUserIds?: string[];
   ownerReads?: OwnerReads;
   ownerWrites?: OwnerWriteDeps;
+  ownerMail?: OwnerMailDeps;
+  ownerSupport?: OwnerSupportDeps;
   ownerMode?: OwnerModeStore;
   /** Runs one buyer turn for an incoming message. */
   clientTurn?: (ctx: Context, text: string) => Promise<void>;
@@ -96,6 +113,8 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
     parseOwnerUserIds(config.ownerUserIds.join(","), ownerUserId);
   const reads = deps.ownerReads ?? defaultOwnerReads;
   const writes = deps.ownerWrites ?? defaultOwnerWriteDeps();
+  const mail = deps.ownerMail ?? defaultOwnerMailDeps();
+  const support = deps.ownerSupport ?? defaultOwnerSupportDeps(mail);
   const ownerMode = deps.ownerMode ?? metaOwnerModeStore;
   const clientTurn = deps.clientTurn ?? processText;
 
@@ -118,6 +137,20 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
         await ctx.reply(ownerApiErrorText(err));
       }
     };
+
+  /** One "write to customer" button per listed order (skipped when the id does not fit callback_data). */
+  const mailButtons = (items: OwnerOrderItem[]): InlineKeyboard | undefined => {
+    if (!writes.assistantEnabled) return undefined;
+    const kb = new InlineKeyboard();
+    let any = false;
+    for (const it of items.slice(0, 10)) {
+      const data = orderMailButtonData(it.kind, it.id);
+      if (!data) continue;
+      kb.text(`✉️ …${shortRef(it.ref || it.id)}`, data).row();
+      any = true;
+    }
+    return any ? kb : undefined;
+  };
 
   /** True when the owner notice was sent and the buyer dialogue must not run. */
   const ownerNoticeSent = async (ctx: Context): Promise<boolean> => {
@@ -237,6 +270,8 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
           "/stuck — overdue bookings and customs",
           "/digest [weekly] — summary now",
           "/pause — pause or resume bookings and customs intake",
+          "/mail — draft an e-mail to an order's customer (confirm by button)",
+          "/support — support inbox summary and reply drafts",
           "/status — system status",
           "/client — try the client flow",
         ].join("\n")
@@ -253,7 +288,9 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
       return;
     }
     const items = await reads.orders(ownerId, { kind: arg, limit: 10 });
-    await ctx.reply(formatOrders(`Последние: ${arg}`, items));
+    await ctx.reply(formatOrders(`Последние: ${arg}`, items), {
+      reply_markup: mailButtons(items),
+    });
   }));
 
   bot.command("pending", ownerCommand(async (ctx, ownerId) => {
@@ -287,7 +324,21 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
     await handleOwnerPauseCommand(ctx, ownerId, writes);
   }));
 
+  bot.command("mail", ownerCommand(async (ctx, ownerId) => {
+    await handleMailCommand(ctx, ownerId, mail);
+  }));
+
+  bot.command("support", ownerCommand(async (ctx, ownerId) => {
+    await handleSupportCommand(ctx, ownerId, support);
+  }));
+
+  bot.command("reply", ownerCommand(async (ctx, ownerId) => {
+    await handleReplyCommand(ctx, ownerId, support);
+  }));
+
   bot.on("callback_query:data", async (ctx) => {
+    if (await handleMailCallback(ctx, ownerAllowlist, mail)) return;
+    if (await handleSupportCallback(ctx, ownerAllowlist, support)) return;
     await handleOwnerCallbackQuery(ctx, ownerAllowlist, writes);
   });
 
