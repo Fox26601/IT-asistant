@@ -8,7 +8,15 @@ import type { OwnerModeStore } from "../messaging/ownerMode.js";
 import type { OwnerWriteDeps } from "./actionCallbacks.js";
 import { formatDigest } from "./digestFormat.js";
 import { extractActionButtons, formatOwnerEvent, parseOwnerEvent } from "./eventFormat.js";
-import { OwnerApiError, ownerApiPost } from "./ownerApi.js";
+import {
+  OwnerApiError,
+  executeOwnerAction,
+  fetchDigest,
+  fetchOwnerIntake,
+  normalizeIntakeStatus,
+  ownerApiPost,
+  stepOwnerAction,
+} from "./ownerApi.js";
 import { handleOwnerEvent, type EventStore } from "./ownerEventHandler.js";
 import { parsePauseArgs, parsePauseCallback } from "./pauseCommand.js";
 
@@ -405,4 +413,75 @@ test("/pause command enforces owner-private auth and 2-step confirmation", async
   const confirmEdit = h.apiCalls.find((c) => c.method === "editMessageText");
   assert.ok(confirmEdit?.payload.text.includes("Поставить на паузу (брони) на 24 ч"));
   assert.equal(confirmEdit?.payload.reply_markup.inline_keyboard[0][0].callback_data, "oa2:oa:step2_confirm_token_9999");
+});
+
+test("normalizeIntakeStatus and ownerApi contract match HornyFans flat intake and strict token body", async () => {
+  const flat = normalizeIntakeStatus({
+    bookings_paused: true,
+    bookings_pause_until: "2026-12-04T10:00:00Z",
+    bookings_reason: "maintenance",
+    customs_paused: false,
+  });
+  assert.deepEqual(flat, {
+    bookings: { paused: true, pause_until: "2026-12-04T10:00:00Z", reason: "maintenance" },
+    customs: { paused: false },
+  });
+
+  const captured: Array<{ path: string; body: string; idem: string | null }> = [];
+  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = String(input);
+    const headers = new Headers(init?.headers);
+    captured.push({
+      path: new URL(u).pathname,
+      body: String(init?.body ?? ""),
+      idem: headers.get("Idempotency-Key"),
+    });
+    if (u.includes("/api/owner/intake")) {
+      return new Response(
+        JSON.stringify({ ok: true, intake: { bookings_paused: true, customs_paused: false } }),
+        { status: 200 }
+      );
+    }
+    if (u.includes("/api/owner/digest")) {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          digest: {
+            period: "daily",
+            paid: { count: 0, revenue: [] },
+            by_kind: [],
+            new_subscriptions: 0,
+            disputes_opened: 0,
+            open_disputes: 0,
+            failed_payments: 0,
+            dead_letter_jobs: 0,
+            stuck: { bookings: 0, customs: 0, physical: 0 },
+            intake_pause: { bookings_paused: true, customs_paused: false },
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response(
+      JSON.stringify({ ok: true, executed: true, action: "booking.confirm", object_type: "booking", object_id: "b1", status: "confirmed", version: 2 }),
+      { status: 200 }
+    );
+  }) as typeof fetch;
+
+  const deps = { baseUrl: "https://site.example", secret: "owner-api-secret", fetchImpl: mockFetch };
+  const intake = await fetchOwnerIntake("390914758", deps);
+  assert.equal(intake.bookings.paused, true);
+  assert.equal(intake.customs.paused, false);
+
+  const digest = await fetchDigest("390914758", "daily", deps);
+  assert.equal(digest.intake_pause?.bookings.paused, true);
+
+  await stepOwnerAction("390914758", "oa:step1_tok", "tgstep:123", deps);
+  await executeOwnerAction("390914758", "oa:step2_tok", "tgexec:456", deps);
+  const postCalls = captured.filter((c) => c.path.includes("/actions/"));
+  assert.equal(postCalls.length, 2);
+  assert.deepEqual(JSON.parse(postCalls[0].body), { token: "oa:step1_tok" });
+  assert.equal(postCalls[0].idem, "tgstep:123");
+  assert.deepEqual(JSON.parse(postCalls[1].body), { token: "oa:step2_tok" });
+  assert.equal(postCalls[1].idem, "tgexec:456");
 });

@@ -87,6 +87,35 @@ export type IntakePauseStatus = {
   customs: IntakeChannelState;
 };
 
+function toChannelState(
+  nested: unknown,
+  pausedVal: unknown,
+  untilVal: unknown,
+  reasonVal: unknown
+): IntakeChannelState {
+  if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+    const o = nested as Record<string, unknown>;
+    return {
+      paused: Boolean(o.paused),
+      ...(typeof o.pause_until === "string" && o.pause_until ? { pause_until: o.pause_until } : {}),
+      ...(typeof o.reason === "string" && o.reason ? { reason: o.reason } : {}),
+    };
+  }
+  return {
+    paused: Boolean(pausedVal),
+    ...(typeof untilVal === "string" && untilVal ? { pause_until: untilVal } : {}),
+    ...(typeof reasonVal === "string" && reasonVal ? { reason: reasonVal } : {}),
+  };
+}
+
+export function normalizeIntakeStatus(raw: unknown): IntakePauseStatus {
+  const o = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  return {
+    bookings: toChannelState(o.bookings, o.bookings_paused, o.bookings_pause_until, o.bookings_reason),
+    customs: toChannelState(o.customs, o.customs_paused, o.customs_pause_until, o.customs_reason),
+  };
+}
+
 export type ActionButton = {
   label: string;
   token: string;
@@ -305,7 +334,11 @@ export async function fetchDigest(
     { period },
     deps
   );
-  return body.digest;
+  const d = body.digest;
+  if (d && d.intake_pause) {
+    return { ...d, intake_pause: normalizeIntakeStatus(d.intake_pause) };
+  }
+  return d;
 }
 
 export async function fetchStuck(
@@ -339,13 +372,13 @@ export async function fetchOwnerIntake(
   telegramId: string,
   deps?: OwnerApiDeps
 ): Promise<IntakePauseStatus> {
-  const body = await ownerApiGet<{ intake: IntakePauseStatus }>(
+  const body = await ownerApiGet<{ intake: unknown }>(
     "/api/owner/intake",
     telegramId,
     {},
     deps
   );
-  return body.intake;
+  return normalizeIntakeStatus(body.intake);
 }
 
 export async function fetchOwnerAudit(
@@ -367,10 +400,15 @@ export async function issueOwnerAction(
   input: IssueActionInput,
   deps?: OwnerApiDeps
 ): Promise<IssueActionResult> {
+  const { ttl_minutes, ...rest } = input;
+  const body: Record<string, unknown> = { ...rest };
+  if (typeof ttl_minutes === "number" && Number.isFinite(ttl_minutes) && ttl_minutes > 0) {
+    body.ttl_seconds = Math.round(ttl_minutes * 60);
+  }
   return ownerApiPost<IssueActionResult>(
     "/api/owner/actions/issue",
     telegramId,
-    input as unknown as Record<string, unknown>,
+    body,
     {},
     deps
   );
@@ -385,7 +423,7 @@ export async function stepOwnerAction(
   return ownerApiPost<StepActionResult>(
     "/api/owner/actions/step",
     telegramId,
-    { token, ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}) },
+    { token },
     { idempotencyKey },
     deps
   );
@@ -400,7 +438,7 @@ export async function executeOwnerAction(
   return ownerApiPost<ExecuteActionResult>(
     "/api/owner/actions/execute",
     telegramId,
-    { token, ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}) },
+    { token },
     { idempotencyKey },
     deps
   );

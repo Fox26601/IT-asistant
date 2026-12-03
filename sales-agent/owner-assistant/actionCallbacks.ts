@@ -100,20 +100,34 @@ function summarizeOutcome(res: {
   return `${head}${ref}${st}`;
 }
 
-function formatConfirmPrompt(stepRes: StepActionResult, baseText: string): string {
+function formatConfirmPrompt(
+  stepRes: StepActionResult,
+  baseText: string,
+  pauseSpec?: PauseActionSpec
+): string {
   const lines: string[] = [];
   if (baseText) lines.push(baseText, "");
   if (stepRes.action === "intake.set_pause") {
     const preview = stepRes.preview ?? {};
     const target =
-      preview.target === "bookings" || preview.target === "customs" || preview.target === "both"
+      pauseSpec?.target ??
+      (preview.target === "bookings" || preview.target === "customs" || preview.target === "both"
         ? preview.target
         : stepRes.object_id === "bookings" || stepRes.object_id === "customs"
           ? stepRes.object_id
-          : "both";
-    const paused = Boolean(preview.paused);
-    const ttlMinutes = Number(preview.ttl_minutes ?? 0) || 0;
-    const reason = typeof preview.reason === "string" ? preview.reason : undefined;
+          : "both");
+    const paused =
+      pauseSpec?.paused ??
+      (typeof preview.paused === "boolean"
+        ? preview.paused
+        : preview.target_status === "paused");
+    const summaryTtlMatch =
+      typeof preview.summary === "string" ? /\bttl=(\d+)m\b/.exec(preview.summary) : null;
+    const ttlMinutes =
+      pauseSpec?.ttlMinutes ??
+      (Number(preview.ttl_minutes ?? (summaryTtlMatch ? summaryTtlMatch[1] : 0)) || 0);
+    const reason =
+      pauseSpec?.reason ?? (typeof preview.reason === "string" ? preview.reason : undefined);
     lines.push(formatPausePreview({ target, paused, ttlMinutes, reason }));
     if (paused && typeof preview.pause_until === "string" && preview.pause_until) {
       lines.push(`До: ${safeIso(preview.pause_until)}`);
@@ -121,7 +135,12 @@ function formatConfirmPrompt(stepRes: StepActionResult, baseText: string): strin
   } else {
     lines.push(ACTION_CONFIRM_RU[stepRes.action] ?? `⚠️ Подтвердить ${safeText(stepRes.action, 40)}?`);
     if (stepRes.object_id) lines.push(`Заказ: …${shortRef(stepRes.object_id)}`);
-    if (stepRes.expected_status) lines.push(`Текущий статус: ${safeText(stepRes.expected_status, 24)}`);
+    const curStatus =
+      stepRes.expected_status ??
+      (typeof stepRes.preview?.current_status === "string"
+        ? stepRes.preview.current_status
+        : undefined);
+    if (curStatus) lines.push(`Текущий статус: ${safeText(curStatus, 24)}`);
   }
   return lines.join("\n");
 }
@@ -187,7 +206,7 @@ async function startPauseConfirm(
     throw new Error("expected 2-step confirmation for intake.set_pause");
   }
   return {
-    text: formatConfirmPrompt(stepRes, ""),
+    text: formatConfirmPrompt(stepRes, "", spec),
     keyboard: buildConfirmKeyboard(stepRes.confirm_token),
   };
 }
