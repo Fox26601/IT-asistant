@@ -1,3 +1,5 @@
+import { InlineKeyboard } from "grammy";
+import type { ActionButton } from "./ownerApi.js";
 import { formatMoney, safeIso, safeText, shortRef } from "./textSafety.js";
 
 export type OwnerEvent = {
@@ -14,9 +16,14 @@ export const OWNER_EVENT_TYPES = [
   "subscription.payment_failed",
   "subscription.cancelled",
   "physical_order.shipped",
+  "physical_order.cancelled",
+  "booking.confirmed",
   "booking.cancelled",
+  "customs.accepted",
   "customs.fulfilled",
   "customs.cancelled",
+  "intake.paused",
+  "intake.resumed",
 ] as const;
 
 const SEVERITIES = new Set(["info", "P1", "P0"]);
@@ -131,9 +138,27 @@ export function formatOwnerEvent(ev: OwnerEvent): string {
         amountLine(d),
         line("Заказ", d.order_id ? `…${shortRef(d.order_id)}` : ""),
       ]);
+    case "physical_order.cancelled":
+      return join([
+        `${prefix(ev.severity, "ℹ️")} Физический заказ отменён`,
+        amountLine(d),
+        line("Заказ", d.order_id ? `…${shortRef(d.order_id)}` : ""),
+      ]);
+    case "booking.confirmed":
+      return join([
+        `${prefix(ev.severity, "✅")} Бронь подтверждена`,
+        amountLine(d),
+        line("Заказ", d.order_id ? `…${shortRef(d.order_id)}` : ""),
+      ]);
     case "booking.cancelled":
       return join([
         `${prefix(ev.severity, "ℹ️")} Бронь отменена`,
+        amountLine(d),
+        line("Заказ", d.order_id ? `…${shortRef(d.order_id)}` : ""),
+      ]);
+    case "customs.accepted":
+      return join([
+        `${prefix(ev.severity, "👍")} Кастом принят в работу`,
         amountLine(d),
         line("Заказ", d.order_id ? `…${shortRef(d.order_id)}` : ""),
       ]);
@@ -149,7 +174,50 @@ export function formatOwnerEvent(ev: OwnerEvent): string {
         amountLine(d),
         line("Заказ", d.order_id ? `…${shortRef(d.order_id)}` : ""),
       ]);
+    case "intake.paused":
+      return join([
+        `${prefix(ev.severity, "⏸")} Приём заказов поставлен на паузу`,
+        line("Раздел", safeText(d.target, 20)),
+        line("До", safeIso(d.pause_until)),
+        line("Причина", safeText(d.reason, 80)),
+      ]);
+    case "intake.resumed":
+      return join([
+        `${prefix(ev.severity, "▶️")} Приём заказов возобновлён`,
+        line("Раздел", safeText(d.target, 20)),
+      ]);
     default:
       return `${prefix(ev.severity, "ℹ️")} Событие сайта: ${safeText(ev.type, 60)}`;
   }
+}
+
+/** Validates and extracts button specs attached by the site on outbound push events. */
+export function extractActionButtons(raw: unknown): ActionButton[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ActionButton[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const o = item as Record<string, unknown>;
+    const label = safeText(o.label, 48);
+    const token = typeof o.token === "string" ? o.token.trim() : "";
+    const action = safeText(o.action, 48);
+    if (!label || !token.startsWith("oa:")) continue;
+    if (Buffer.byteLength(token, "utf8") > 64) continue;
+    out.push({ label, token, action });
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+/** Builds a grammY inline keyboard from site action buttons (2 buttons per row). */
+export function buildActionInlineKeyboard(
+  actions: readonly ActionButton[]
+): InlineKeyboard | undefined {
+  if (!actions.length) return undefined;
+  const kb = new InlineKeyboard();
+  actions.forEach((btn, idx) => {
+    kb.text(btn.label, btn.token);
+    if (idx % 2 === 1 && idx < actions.length - 1) kb.row();
+  });
+  return kb;
 }

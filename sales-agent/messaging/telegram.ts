@@ -45,6 +45,12 @@ import {
   formatOrders,
   formatStuck,
 } from "../owner-assistant/digestFormat.js";
+import {
+  defaultOwnerWriteDeps,
+  handleOwnerCallbackQuery,
+  handleOwnerPauseCommand,
+  type OwnerWriteDeps,
+} from "../owner-assistant/actionCallbacks.js";
 
 /** Read-only data sources behind the owner commands; replaced in tests. */
 export type OwnerReads = {
@@ -74,6 +80,7 @@ export type ClientBotDeps = {
   /** Numeric owner allowlist; defaults to TELEGRAM_OWNER_USER_IDS plus the legacy single id. */
   ownerUserIds?: string[];
   ownerReads?: OwnerReads;
+  ownerWrites?: OwnerWriteDeps;
   ownerMode?: OwnerModeStore;
   /** Runs one buyer turn for an incoming message. */
   clientTurn?: (ctx: Context, text: string) => Promise<void>;
@@ -88,6 +95,7 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
     deps.ownerUserIds ??
     parseOwnerUserIds(config.ownerUserIds.join(","), ownerUserId);
   const reads = deps.ownerReads ?? defaultOwnerReads;
+  const writes = deps.ownerWrites ?? defaultOwnerWriteDeps();
   const ownerMode = deps.ownerMode ?? metaOwnerModeStore;
   const clientTurn = deps.clientTurn ?? processText;
 
@@ -228,6 +236,7 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
           "/pending — orders waiting for action",
           "/stuck — overdue bookings and customs",
           "/digest [weekly] — summary now",
+          "/pause — pause or resume bookings and customs intake",
           "/status — system status",
           "/client — try the client flow",
         ].join("\n")
@@ -273,6 +282,14 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
     const weekly = ctx.match?.toString().trim().toLowerCase() === "weekly";
     await ctx.reply(formatDigest(await reads.digest(ownerId, weekly ? "weekly" : "daily")));
   }));
+
+  bot.command("pause", ownerCommand(async (ctx, ownerId) => {
+    await handleOwnerPauseCommand(ctx, ownerId, writes);
+  }));
+
+  bot.on("callback_query:data", async (ctx) => {
+    await handleOwnerCallbackQuery(ctx, ownerAllowlist, writes);
+  });
 
   bot.command("status", async (ctx) => {
     if (isOwnerPrivateContext(ctx, ownerAllowlist)) {

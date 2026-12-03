@@ -1,4 +1,10 @@
-import { parseOwnerEvent, formatOwnerEvent } from "./eventFormat.js";
+import type { InlineKeyboard } from "grammy";
+import {
+  buildActionInlineKeyboard,
+  extractActionButtons,
+  formatOwnerEvent,
+  parseOwnerEvent,
+} from "./eventFormat.js";
 import {
   OWNER_EVENT_MAX_BYTES,
   verifyOwnerEventSignature,
@@ -13,7 +19,11 @@ export type EventStore = {
 export type OwnerEventDeps = {
   secrets: string[];
   store: EventStore;
-  send: (text: string) => Promise<"sent" | "failed">;
+  send: (
+    text: string,
+    opts?: { replyMarkup?: InlineKeyboard }
+  ) => Promise<"sent" | "failed">;
+  attachActions?: boolean;
   nowMs?: number;
 };
 
@@ -65,7 +75,15 @@ export async function handleOwnerEvent(
   if (!fresh) {
     return { status: 200, body: { ok: true, deduped: true } };
   }
-  const sent = await deps.send(formatOwnerEvent(event));
+  const actions =
+    deps.attachActions !== false
+      ? extractActionButtons(event.data.actions)
+      : [];
+  const replyMarkup = buildActionInlineKeyboard(actions);
+  const sent = await deps.send(
+    formatOwnerEvent(event),
+    replyMarkup ? { replyMarkup } : undefined
+  );
   if (sent !== "sent") {
     try {
       await deps.store.release(event.event_id);

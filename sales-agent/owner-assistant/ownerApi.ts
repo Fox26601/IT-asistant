@@ -5,14 +5,21 @@ export type OwnerApiErrorKind =
   | "not_configured"
   | "auth"
   | "disabled"
+  | "write_disabled"
   | "rate_limited"
   | "not_found"
+  | "already_consumed"
+  | "state_conflict"
+  | "invalid_transition"
+  | "token_expired"
+  | "bad_request"
   | "upstream";
 
 export class OwnerApiError extends Error {
   constructor(
     public readonly kind: OwnerApiErrorKind,
-    public readonly status = 0
+    public readonly status = 0,
+    public readonly code = ""
   ) {
     super(`owner api: ${kind}${status ? ` (${status})` : ""}`);
     this.name = "OwnerApiError";
@@ -66,6 +73,80 @@ export type OwnerDigest = {
   failed_payments: number;
   dead_letter_jobs: number;
   stuck: { bookings: number; customs: number; physical: number };
+  intake_pause?: IntakePauseStatus;
+};
+
+export type IntakeChannelState = {
+  paused: boolean;
+  pause_until?: string;
+  reason?: string;
+};
+
+export type IntakePauseStatus = {
+  bookings: IntakeChannelState;
+  customs: IntakeChannelState;
+};
+
+export type ActionButton = {
+  label: string;
+  token: string;
+  action: string;
+};
+
+export type IssueActionInput = {
+  action: string;
+  object_type?: string;
+  object_id?: string;
+  payload?: Record<string, unknown>;
+  ttl_minutes?: number;
+};
+
+export type IssueActionResult = {
+  ok: boolean;
+  token: string;
+  step: number;
+  requires_confirm: boolean;
+  expires_at: string;
+};
+
+export type StepActionResult = {
+  ok: boolean;
+  executed: boolean;
+  needs_confirm?: boolean;
+  confirm_token?: string;
+  action: string;
+  object_type: string;
+  object_id: string;
+  status?: string;
+  version?: number;
+  expected_status?: string;
+  expected_version?: number;
+  preview?: Record<string, unknown>;
+  expires_at?: string;
+  next_actions?: ActionButton[];
+};
+
+export type ExecuteActionResult = {
+  ok: boolean;
+  executed: boolean;
+  idempotent_replay?: boolean;
+  action: string;
+  object_type: string;
+  object_id: string;
+  status: string;
+  version: number;
+};
+
+export type AuditEntry = {
+  id: string;
+  actor_telegram_id: string;
+  channel: string;
+  action: string;
+  object_type: string;
+  object_id: string;
+  outcome: string;
+  reason?: string;
+  created_at: string;
 };
 
 export type OwnerHealth = {
@@ -90,6 +171,31 @@ export type OwnerApiDeps = {
 };
 
 const OWNER_API_TIMEOUT_MS = 8000;
+
+async function mapHttpError(res: Response): Promise<OwnerApiError> {
+  let code = "";
+  try {
+    const body = (await res.json()) as { error?: unknown };
+    if (typeof body?.error === "string") code = body.error.trim();
+  } catch {
+    /* non-json */
+  }
+  if (res.status === 401 || res.status === 403) return new OwnerApiError("auth", res.status, code);
+  if (res.status === 404) return new OwnerApiError("not_found", res.status, code);
+  if (res.status === 409) {
+    if (code === "already_consumed") return new OwnerApiError("already_consumed", res.status, code);
+    if (code === "invalid_transition") return new OwnerApiError("invalid_transition", res.status, code);
+    return new OwnerApiError("state_conflict", res.status, code);
+  }
+  if (res.status === 410) return new OwnerApiError("token_expired", res.status, code);
+  if (res.status === 400 || res.status === 422) return new OwnerApiError("bad_request", res.status, code);
+  if (res.status === 429) return new OwnerApiError("rate_limited", res.status, code);
+  if (res.status === 503) {
+    if (code === "write_disabled") return new OwnerApiError("write_disabled", res.status, code);
+    return new OwnerApiError("disabled", res.status, code);
+  }
+  return new OwnerApiError("upstream", res.status, code);
+}
 
 /** Read-only client for the site's /api/owner/*. The caller's numeric Telegram id is sent for server-side allowlisting. */
 export async function ownerApiGet<T>(
@@ -123,11 +229,50 @@ export async function ownerApiGet<T>(
     console.warn("[ownerApi] request failed", redactSecrets(err));
     throw new OwnerApiError("upstream");
   }
-  if (res.status === 401 || res.status === 403) throw new OwnerApiError("auth", res.status);
-  if (res.status === 404) throw new OwnerApiError("not_found", res.status);
-  if (res.status === 429) throw new OwnerApiError("rate_limited", res.status);
-  if (res.status === 503) throw new OwnerApiError("disabled", res.status);
-  if (!res.ok) throw new OwnerApiError("upstream", res.status);
+  if (!res.ok) throw await mapHttpError(res);
+  try {
+    return (await res.json()) as T;
+  } catch {
+    throw new OwnerApiError("upstream", res.status);
+  }
+}
+
+/** Write client for /api/owner/actions/*. Never falls back to other secrets. */
+export async function ownerApiPost<T>(
+  path: string,
+  telegramId: string,
+  body: Record<string, unknown>,
+  opts: { idempotencyKey?: string } = {},
+  deps: OwnerApiDeps = {}
+): Promise<T> {
+  const secret = deps.secret ?? config.ownerApiSecret;
+  const base = (deps.baseUrl ?? config.siteBaseUrl).replace(/\/+$/, "");
+  if (!secret || secret === "change-me" || !base) {
+    throw new OwnerApiError("not_configured");
+  }
+  const headers: Record<string, string> = {
+    "X-Owner-Api-Secret": secret,
+    "X-Owner-Telegram-Id": telegramId,
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  };
+  if (opts.idempotencyKey) {
+    headers["Idempotency-Key"] = opts.idempotencyKey;
+  }
+  let res: Response;
+  try {
+    res = await (deps.fetchImpl ?? fetch)(`${base}${path}`, {
+      method: "POST",
+      redirect: "error",
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(deps.timeoutMs ?? OWNER_API_TIMEOUT_MS),
+    });
+  } catch (err) {
+    console.warn("[ownerApi] post failed", redactSecrets(err));
+    throw new OwnerApiError("upstream");
+  }
+  if (!res.ok) throw await mapHttpError(res);
   try {
     return (await res.json()) as T;
   } catch {
@@ -190,6 +335,77 @@ export async function fetchHealth(
   return body.health;
 }
 
+export async function fetchOwnerIntake(
+  telegramId: string,
+  deps?: OwnerApiDeps
+): Promise<IntakePauseStatus> {
+  const body = await ownerApiGet<{ intake: IntakePauseStatus }>(
+    "/api/owner/intake",
+    telegramId,
+    {},
+    deps
+  );
+  return body.intake;
+}
+
+export async function fetchOwnerAudit(
+  telegramId: string,
+  q: { object_type?: string; object_id?: string; limit?: number } = {},
+  deps?: OwnerApiDeps
+): Promise<AuditEntry[]> {
+  const body = await ownerApiGet<{ items?: AuditEntry[] }>(
+    "/api/owner/audit",
+    telegramId,
+    q,
+    deps
+  );
+  return Array.isArray(body.items) ? body.items : [];
+}
+
+export async function issueOwnerAction(
+  telegramId: string,
+  input: IssueActionInput,
+  deps?: OwnerApiDeps
+): Promise<IssueActionResult> {
+  return ownerApiPost<IssueActionResult>(
+    "/api/owner/actions/issue",
+    telegramId,
+    input as unknown as Record<string, unknown>,
+    {},
+    deps
+  );
+}
+
+export async function stepOwnerAction(
+  telegramId: string,
+  token: string,
+  idempotencyKey?: string,
+  deps?: OwnerApiDeps
+): Promise<StepActionResult> {
+  return ownerApiPost<StepActionResult>(
+    "/api/owner/actions/step",
+    telegramId,
+    { token, ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}) },
+    { idempotencyKey },
+    deps
+  );
+}
+
+export async function executeOwnerAction(
+  telegramId: string,
+  token: string,
+  idempotencyKey?: string,
+  deps?: OwnerApiDeps
+): Promise<ExecuteActionResult> {
+  return ownerApiPost<ExecuteActionResult>(
+    "/api/owner/actions/execute",
+    telegramId,
+    { token, ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}) },
+    { idempotencyKey },
+    deps
+  );
+}
+
 /** Public readiness probe (no secret). */
 export async function probeSiteReady(
   deps: { fetchImpl?: typeof fetch; baseUrl?: string } = {}
@@ -214,12 +430,24 @@ export function ownerApiErrorText(err: unknown): string {
       return "Доступ к данным сайта не настроен (нет OWNER_API_SECRET).";
     case "auth":
       return "Сайт отклонил запрос: проверь OWNER_API_SECRET и список владельцев.";
+    case "write_disabled":
+      return "Запись на сайте временно отключена (OWNER_WRITE_ENABLED=false).";
     case "disabled":
       return "Owner API на сайте выключен или не настроен.";
     case "rate_limited":
       return "Слишком много запросов к сайту. Повтори через минуту.";
     case "not_found":
-      return "Данные не найдены.";
+      return "Данные или токен не найдены.";
+    case "already_consumed":
+      return "Это действие уже выполнено ранее.";
+    case "state_conflict":
+      return "Состояние заказа уже изменилось. Обнови список через /pending.";
+    case "invalid_transition":
+      return "Это действие недоступно для текущего статуса заказа.";
+    case "token_expired":
+      return "Срок действия кнопки истёк. Запроси актуальный список через /pending.";
+    case "bad_request":
+      return "Некорректные параметры действия.";
     default:
       return "Сайт сейчас недоступен. Повтори позже.";
   }

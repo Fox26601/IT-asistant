@@ -70,6 +70,8 @@ export const config = {
   ownerDigestHour: Number(required("OWNER_DIGEST_HOUR", "9")) || 9,
   /** Minimum gap between repeated reminders for the same stuck item. */
   ownerStuckRemindHours: Number(required("OWNER_STUCK_REMIND_HOURS", "6")) || 6,
+  /** Phase 2 write actions & callbacks gate; must be explicitly "true" to enable buttons and /pause. */
+  ownerAssistantEnabled: required("OWNER_ASSISTANT_ENABLED", "false") === "true",
   botUsername: required("TELEGRAM_BOT_USERNAME"),
   telegramWebhookSecret:
     required("TELEGRAM_WEBHOOK_SECRET") ||
