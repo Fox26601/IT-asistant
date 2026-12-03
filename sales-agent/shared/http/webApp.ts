@@ -309,6 +309,7 @@ export function createWebApp() {
         ],
         store: pgEventStore,
         send: sendOwnerPrivateText,
+        attachActions: config.ownerAssistantEnabled,
       }
     );
     return c.json(result.body, result.status as 200);

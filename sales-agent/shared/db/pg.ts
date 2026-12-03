@@ -87,6 +87,13 @@ export async function ensureSchema(): Promise<void> {
           last_sent_at TEXT NOT NULL
         )
       `;
+      await q`
+        CREATE TABLE IF NOT EXISTS owner_rate_buckets (
+          bucket_key TEXT PRIMARY KEY,
+          count INTEGER NOT NULL,
+          window_start TIMESTAMPTZ NOT NULL
+        )
+      `;
     })().catch((err) => {
       schemaReady = null;
       throw err;
@@ -114,4 +121,28 @@ export async function setMeta(key: string, value: string): Promise<void> {
       value = EXCLUDED.value,
       updated_at = EXCLUDED.updated_at
   `;
+}
+
+export async function checkOwnerRateLimit(
+  bucketKey: string,
+  limit = 30,
+  windowSeconds = 60
+): Promise<boolean> {
+  await ensureSchema();
+  const rows = (await getSql()`
+    INSERT INTO owner_rate_buckets (bucket_key, count, window_start)
+    VALUES (${bucketKey}, 1, NOW())
+    ON CONFLICT (bucket_key) DO UPDATE SET
+      count = CASE
+        WHEN owner_rate_buckets.window_start + (${windowSeconds} * INTERVAL '1 second') <= NOW() THEN 1
+        ELSE owner_rate_buckets.count + 1
+      END,
+      window_start = CASE
+        WHEN owner_rate_buckets.window_start + (${windowSeconds} * INTERVAL '1 second') <= NOW() THEN NOW()
+        ELSE owner_rate_buckets.window_start
+      END
+    RETURNING count
+  `) as Array<{ count: number }>;
+  const count = Number(rows[0]?.count ?? 0);
+  return count <= limit;
 }

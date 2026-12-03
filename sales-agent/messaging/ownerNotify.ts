@@ -1,4 +1,4 @@
-import { Bot } from "grammy";
+import { Bot, type InlineKeyboard } from "grammy";
 import { config } from "../config/env.js";
 import type { DealSlots } from "../sales-manager/db/sessions.js";
 import { resolveOwnerChatId } from "./ownerChat.js";
@@ -41,7 +41,8 @@ async function sendOwner(text: string): Promise<"sent" | "logged" | "failed"> {
  * whose id is in the owner allowlist (never a group, never an unlisted chat).
  */
 export async function sendOwnerPrivateText(
-  text: string
+  text: string,
+  opts: { replyMarkup?: InlineKeyboard } = {}
 ): Promise<"sent" | "failed"> {
   try {
     const chatId = await resolveOwnerChatId();
@@ -52,7 +53,11 @@ export async function sendOwnerPrivateText(
     }
     const b = getBot();
     if (!b) return "failed";
-    await b.api.sendMessage(chatId, text);
+    await b.api.sendMessage(
+      chatId,
+      text,
+      opts.replyMarkup ? { reply_markup: opts.replyMarkup } : undefined
+    );
     return "sent";
   } catch (err) {
     console.error("[ownerNotify] private send failed", redactSecrets(err));

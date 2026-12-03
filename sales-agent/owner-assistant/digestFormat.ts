@@ -1,4 +1,6 @@
 import type {
+  IntakeChannelState,
+  IntakePauseStatus,
   OwnerDigest,
   OwnerHealth,
   OwnerOrderItem,
@@ -56,7 +58,30 @@ export function formatDigest(d: OwnerDigest): string {
       : "Зависших заказов нет"
   );
   if (d.dead_letter_jobs > 0) out.push(`⚠️ Упавших фоновых задач: ${d.dead_letter_jobs}`);
+  if (d.intake_pause?.bookings?.paused || d.intake_pause?.customs?.paused) {
+    out.push("");
+    out.push(formatIntakeStatus(d.intake_pause));
+  }
   return out.join("\n");
+}
+
+function formatChannelPause(label: string, st: IntakeChannelState): string {
+  if (!st.paused) return `${label}: активны`;
+  const until = safeIso(st.pause_until);
+  const reason = safeText(st.reason, 80);
+  const parts = [`${label}: ⏸ на паузе`];
+  if (until) parts.push(`до ${until}`);
+  else parts.push("(вручную)");
+  if (reason) parts.push(`— ${reason}`);
+  return parts.join(" ");
+}
+
+export function formatIntakeStatus(status: IntakePauseStatus): string {
+  return [
+    "⏸ Приём заказов:",
+    formatChannelPause("Брони", status.bookings),
+    formatChannelPause("Кастомы", status.customs),
+  ].join("\n");
 }
 
 export function formatOrders(title: string, items: OwnerOrderItem[]): string {
