@@ -55,6 +55,16 @@ export function authorizeCron(c: HeaderReq): boolean {
   return safeEqual(auth, `Bearer ${secret}`);
 }
 
+/** Cron routes that expose order data: CRON_SECRET is mandatory, the platform header alone never suffices. */
+export function authorizeCronStrict(
+  c: HeaderReq,
+  secret: string = config.cronSecret
+): boolean {
+  if (!secret) return false;
+  const auth = c.req.header("authorization") || "";
+  return safeEqual(auth, `Bearer ${secret}`);
+}
+
 /** Telegram Bot API secret_token header (set at setWebhook). */
 export function authorizeTelegramSecretToken(
   c: HeaderReq,

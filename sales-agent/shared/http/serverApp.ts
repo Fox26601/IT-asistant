@@ -14,9 +14,15 @@ import { createWebApp } from "./webApp.js";
 import { pollEscalationsOnce } from "../../sales-manager/escalationPoller.js";
 import {
   authorizeCron,
+  authorizeCronStrict,
   authorizeWebhookSecret,
   unauthorized,
 } from "../security/webhookAuth.js";
+import { sendOwnerPrivateText } from "../../messaging/ownerNotify.js";
+import { fetchDigest, fetchStuck } from "../../owner-assistant/ownerApi.js";
+import { runDigestCron, runStuckCron } from "../../owner-assistant/scheduler.js";
+import { pgReminderStore } from "../../owner-assistant/stores.js";
+import { getMeta, setMeta } from "../db/pg.js";
 import { clientKey, rateLimit } from "../security/rateLimit.js";
 import { redactSecrets, safeErrorDetail } from "../security/redact.js";
 
@@ -78,6 +84,48 @@ export function createServerApp(): Hono {
     }
     await pollEscalationsOnce();
     return c.json({ ok: true });
+  });
+
+  app.get("/cron/owner-digest", async (c) => {
+    if (!authorizeCronStrict(c)) {
+      return c.json({ error: "unauthorized" }, 401);
+    }
+    try {
+      const result = await runDigestCron({
+        now: new Date(),
+        timeZone: config.ownerDigestTz,
+        targetHour: config.ownerDigestHour,
+        ownerTelegramId: config.ownerUserIds[0] ?? "",
+        getMeta,
+        setMeta,
+        fetchDigest: (id, period) => fetchDigest(id, period),
+        send: sendOwnerPrivateText,
+      });
+      return c.json({ ok: true, ...result });
+    } catch (err) {
+      console.error("[cron owner-digest]", redactSecrets(err));
+      return c.json({ ok: false, error: "digest_failed" }, 502);
+    }
+  });
+
+  app.get("/cron/owner-stuck", async (c) => {
+    if (!authorizeCronStrict(c)) {
+      return c.json({ error: "unauthorized" }, 401);
+    }
+    try {
+      const result = await runStuckCron({
+        nowMs: Date.now(),
+        remindGapMs: config.ownerStuckRemindHours * 3_600_000,
+        ownerTelegramId: config.ownerUserIds[0] ?? "",
+        fetchStuck: (id, limit) => fetchStuck(id, limit),
+        reminders: pgReminderStore,
+        send: sendOwnerPrivateText,
+      });
+      return c.json({ ok: true, ...result });
+    } catch (err) {
+      console.error("[cron owner-stuck]", redactSecrets(err));
+      return c.json({ ok: false, error: "stuck_failed" }, 502);
+    }
   });
 
   app.post("/webhooks/setup-telegram", async (c) => {

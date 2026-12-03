@@ -2,6 +2,7 @@ import { Bot, Context, webhookCallback } from "grammy";
 import type { Hono } from "hono";
 import {
   config,
+  parseOwnerUserIds,
   telegramWebhookPath,
   telegramWebhookUrl,
 } from "../config/env.js";
@@ -25,6 +26,42 @@ import {
 } from "./ownerMode.js";
 import { authorizeTelegramSecretToken } from "../shared/security/webhookAuth.js";
 import { redactSecrets } from "../shared/security/redact.js";
+import { isOwnerPrivateContext } from "../owner-assistant/ownerAuth.js";
+import {
+  fetchDigest,
+  fetchHealth,
+  fetchOrders,
+  fetchStuck,
+  ownerApiErrorText,
+  probeSiteReady,
+  type OwnerDigest,
+  type OwnerHealth,
+  type OwnerOrderItem,
+  type OwnerStuckReport,
+} from "../owner-assistant/ownerApi.js";
+import {
+  formatDigest,
+  formatHealth,
+  formatOrders,
+  formatStuck,
+} from "../owner-assistant/digestFormat.js";
+
+/** Read-only data sources behind the owner commands; replaced in tests. */
+export type OwnerReads = {
+  orders(id: string, q: { kind?: string; status?: string; limit?: number }): Promise<OwnerOrderItem[]>;
+  stuck(id: string, limit: number): Promise<OwnerStuckReport>;
+  digest(id: string, period: "daily" | "weekly"): Promise<OwnerDigest>;
+  health(id: string): Promise<OwnerHealth>;
+  siteReady(): Promise<boolean>;
+};
+
+const defaultOwnerReads: OwnerReads = {
+  orders: (id, q) => fetchOrders(id, q),
+  stuck: (id, limit) => fetchStuck(id, limit),
+  digest: (id, period) => fetchDigest(id, period),
+  health: (id) => fetchHealth(id),
+  siteReady: () => probeSiteReady(),
+};
 
 
 function safeWebhookLogUrl(): string {
@@ -34,6 +71,9 @@ function safeWebhookLogUrl(): string {
 export type ClientBotDeps = {
   token?: string;
   ownerUserId?: string;
+  /** Numeric owner allowlist; defaults to TELEGRAM_OWNER_USER_IDS plus the legacy single id. */
+  ownerUserIds?: string[];
+  ownerReads?: OwnerReads;
   ownerMode?: OwnerModeStore;
   /** Runs one buyer turn for an incoming message. */
   clientTurn?: (ctx: Context, text: string) => Promise<void>;
@@ -44,13 +84,32 @@ export type ClientBotDeps = {
 export function createClientBot(deps: ClientBotDeps = {}): Bot {
   const bot = new Bot(deps.token ?? config.telegramToken);
   const ownerUserId = deps.ownerUserId ?? config.ownerUserId;
+  const ownerAllowlist =
+    deps.ownerUserIds ??
+    parseOwnerUserIds(config.ownerUserIds.join(","), ownerUserId);
+  const reads = deps.ownerReads ?? defaultOwnerReads;
   const ownerMode = deps.ownerMode ?? metaOwnerModeStore;
   const clientTurn = deps.clientTurn ?? processText;
 
   const isOwnerSender = (ctx: Context): boolean => {
     const fromId = ctx.from?.id;
-    return Boolean(ownerUserId && fromId && String(fromId) === ownerUserId);
+    if (!fromId || ctx.from?.is_bot) return false;
+    return ownerAllowlist.includes(String(fromId));
   };
+
+  /** Owner data commands: allowlisted human, private chat; everyone else is ignored without any reply or data call. */
+  const ownerCommand =
+    (run: (ctx: Context, ownerId: string) => Promise<void>) =>
+    async (ctx: Context) => {
+      if (!isOwnerPrivateContext(ctx, ownerAllowlist)) return;
+      const ownerId = String(ctx.from!.id);
+      try {
+        await run(ctx, ownerId);
+      } catch (err) {
+        console.warn("[ownerCmd]", redactSecrets(err));
+        await ctx.reply(ownerApiErrorText(err));
+      }
+    };
 
   /** True when the owner notice was sent and the buyer dialogue must not run. */
   const ownerNoticeSent = async (ctx: Context): Promise<boolean> => {
@@ -71,7 +130,7 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
       const chatId = ctx.chat?.id;
       const fromId = ctx.from?.id;
       // Fail closed: without a configured owner user id nobody can rebind notifies.
-      if (!ownerUserId || !fromId || String(fromId) !== ownerUserId) {
+      if (!fromId || !isOwnerSender(ctx)) {
         console.warn("[owner] rejected /owner from non-owner");
         return;
       }
@@ -165,7 +224,11 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
             ? "Notifies are delivered to this chat."
             : "This chat is not registered for notifies yet — send /owner.",
           "/owner — register this chat for notifies",
-          "/status — current session",
+          "/orders [payment|booking|customs|physical] — latest orders",
+          "/pending — orders waiting for action",
+          "/stuck — overdue bookings and customs",
+          "/digest [weekly] — summary now",
+          "/status — system status",
           "/client — try the client flow",
         ].join("\n")
       );
@@ -174,7 +237,54 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
     await startClientFlow(ctx, payload);
   });
 
+  bot.command("orders", ownerCommand(async (ctx, ownerId) => {
+    const arg = ctx.match?.toString().trim().toLowerCase() || "payment";
+    if (!["payment", "booking", "customs", "physical"].includes(arg)) {
+      await ctx.reply("Использование: /orders [payment|booking|customs|physical]");
+      return;
+    }
+    const items = await reads.orders(ownerId, { kind: arg, limit: 10 });
+    await ctx.reply(formatOrders(`Последние: ${arg}`, items));
+  }));
+
+  bot.command("pending", ownerCommand(async (ctx, ownerId) => {
+    const kinds = ["booking", "customs", "physical"];
+    const lists = await Promise.all(
+      kinds.map((kind) => reads.orders(ownerId, { kind, status: "open", limit: 10 }))
+    );
+    const total = lists.reduce((n, l) => n + l.length, 0);
+    if (!total) {
+      await ctx.reply("Ждущих действий заказов нет.");
+      return;
+    }
+    await ctx.reply(
+      lists
+        .map((items, i) => (items.length ? formatOrders(`Ждут действия: ${kinds[i]}`, items) : ""))
+        .filter(Boolean)
+        .join("\n\n")
+    );
+  }));
+
+  bot.command("stuck", ownerCommand(async (ctx, ownerId) => {
+    await ctx.reply(formatStuck(await reads.stuck(ownerId, 20)));
+  }));
+
+  bot.command("digest", ownerCommand(async (ctx, ownerId) => {
+    const weekly = ctx.match?.toString().trim().toLowerCase() === "weekly";
+    await ctx.reply(formatDigest(await reads.digest(ownerId, weekly ? "weekly" : "daily")));
+  }));
+
   bot.command("status", async (ctx) => {
+    if (isOwnerPrivateContext(ctx, ownerAllowlist)) {
+      await ownerCommand(async (c, ownerId) => {
+        const [health, ready] = await Promise.all([
+          reads.health(ownerId),
+          reads.siteReady(),
+        ]);
+        await c.reply(formatHealth(health, ready));
+      })(ctx);
+      return;
+    }
     const userId = String(ctx.from?.id || "");
     const session = await getOrCreateOpenSession("telegram", userId);
     await ctx.reply(

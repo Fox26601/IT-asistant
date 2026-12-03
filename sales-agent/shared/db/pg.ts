@@ -74,6 +74,19 @@ export async function ensureSchema(): Promise<void> {
           updated_at TEXT NOT NULL
         )
       `;
+      await q`
+        CREATE TABLE IF NOT EXISTS owner_notified_events (
+          event_id TEXT PRIMARY KEY,
+          source TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )
+      `;
+      await q`
+        CREATE TABLE IF NOT EXISTS owner_reminder_state (
+          item_key TEXT PRIMARY KEY,
+          last_sent_at TEXT NOT NULL
+        )
+      `;
     })().catch((err) => {
       schemaReady = null;
       throw err;
