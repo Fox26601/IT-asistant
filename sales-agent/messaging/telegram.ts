@@ -29,6 +29,12 @@ import { redactSecrets } from "../shared/security/redact.js";
 import { isOwnerPrivateContext } from "../owner-assistant/ownerAuth.js";
 import { shortRef } from "../owner-assistant/textSafety.js";
 import {
+  DIALOGUE_DISABLED_MEDIA_NOTICE,
+  defaultOwnerDialogueDeps,
+  handleOwnerDialogue,
+  type OwnerDialogueDeps,
+} from "../owner-assistant/ownerDialogue.js";
+import {
   fetchDigest,
   fetchHealth,
   fetchOrders,
@@ -107,6 +113,7 @@ export type ClientBotDeps = {
   ownerWrites?: OwnerWriteDeps;
   ownerMail?: OwnerMailDeps;
   ownerSupport?: OwnerSupportDeps;
+  ownerDialogue?: OwnerDialogueDeps;
   ownerMode?: OwnerModeStore;
   /** Runs one buyer turn for an incoming message. */
   clientTurn?: (ctx: Context, text: string) => Promise<void>;
@@ -124,6 +131,7 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
   const writes = deps.ownerWrites ?? defaultOwnerWriteDeps();
   const mail = deps.ownerMail ?? defaultOwnerMailDeps();
   const support = deps.ownerSupport ?? defaultOwnerSupportDeps(mail);
+  const dialogue = deps.ownerDialogue ?? defaultOwnerDialogueDeps(support, mail, ownerAllowlist);
   const ownerMode = deps.ownerMode ?? metaOwnerModeStore;
   const clientTurn = deps.clientTurn ?? processText;
 
@@ -161,15 +169,21 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
     return any ? kb : undefined;
   };
 
-  /** True when the owner notice was sent and the buyer dialogue must not run. */
-  const ownerNoticeSent = async (ctx: Context): Promise<boolean> => {
+  /** True when the message was handled for the owner (notice or dialogue) and the buyer dialogue must not run. */
+  const ownerHandled = async (ctx: Context, text?: string): Promise<boolean> => {
     const owner = isOwnerSender(ctx);
     const route = routeIncoming({
       isOwner: owner,
       isPrivate: ctx.chat?.type === "private",
       clientMode: owner ? await ownerMode.isClient() : false,
+      dialogueEnabled: dialogue.enabled,
     });
     if (route === "client") return false;
+    if (route === "owner_dialogue") {
+      if (text === undefined) await ctx.reply(DIALOGUE_DISABLED_MEDIA_NOTICE);
+      else await handleOwnerDialogue(ctx, text, dialogue);
+      return true;
+    }
     await ctx.reply(OWNER_TEXT_NOTICE);
     return true;
   };
@@ -406,12 +420,12 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
 
   bot.on("message:text", async (ctx) => {
     if (ctx.message.text.startsWith("/")) return;
-    if (await ownerNoticeSent(ctx)) return;
+    if (await ownerHandled(ctx, ctx.message.text)) return;
     await clientTurn(ctx, ctx.message.text);
   });
 
   bot.on("message:photo", async (ctx) => {
-    if (await ownerNoticeSent(ctx)) return;
+    if (await ownerHandled(ctx)) return;
     const photos = ctx.message.photo;
     const best = photos[photos.length - 1];
     const file = await ctx.api.getFile(best.file_id);
@@ -431,7 +445,7 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
   });
 
   async function handleAudio(ctx: Context) {
-    if (await ownerNoticeSent(ctx)) return;
+    if (await ownerHandled(ctx)) return;
     const voice = ctx.message?.voice || ctx.message?.audio;
     if (!voice) return;
     const file = await ctx.api.getFile(voice.file_id);

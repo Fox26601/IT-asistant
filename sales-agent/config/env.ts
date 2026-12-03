@@ -80,6 +80,10 @@ export const config = {
   disputeEvidenceUnblurFrames: required("DISPUTE_EVIDENCE_UNBLUR_FRAMES", "false") === "true",
   /** Optional remote browser WS endpoint for rendering; serverless fallback works without it. */
   evidenceBrowserWsUrl: required("EVIDENCE_BROWSER_WS_URL"),
+  /** Phase 4D: free-text read-only owner assistant (Gemini). Off unless explicitly "true". */
+  ownerDialogueEnabled: required("OWNER_DIALOGUE_ENABLED", "false") === "true",
+  /** Phase 4D: model-backed owner messages allowed per hour. */
+  ownerDialogueHourlyLimit: Number(required("OWNER_DIALOGUE_HOURLY_LIMIT", "30")) || 30,
   /** Comma list; entries with "@" deny one address, others deny a whole domain. */
   ownerMailDeny: required("OWNER_MAIL_DENY_DOMAINS", "example-blocked.test"),
   ownerMailHourlyLimit: Number(required("OWNER_MAIL_HOURLY_LIMIT", "10")) || 10,

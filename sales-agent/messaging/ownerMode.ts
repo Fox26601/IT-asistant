@@ -2,7 +2,7 @@ import { getMeta, setMeta } from "../shared/db/pg.js";
 
 const CLIENT_MODE_KEY = "owner_client_mode";
 
-export type IncomingRoute = "client" | "owner_notice";
+export type IncomingRoute = "client" | "owner_notice" | "owner_dialogue";
 
 export const OWNER_TEXT_NOTICE = [
   "Режим владельца: ассистент для владельца пока не включён, поэтому обычные сообщения я не обрабатываю как клиентский менеджер.",
@@ -10,14 +10,18 @@ export const OWNER_TEXT_NOTICE = [
   "/start — вернуться в режим владельца.",
 ].join("\n");
 
-/** Owner messages in a private chat reach the client dialogue only in explicit client test mode. */
+/**
+ * Owner messages in a private chat reach the client dialogue only in explicit client test mode.
+ * With the owner dialogue enabled they go to the separate read-only owner assistant instead of the notice.
+ */
 export function routeIncoming(input: {
   isOwner: boolean;
   isPrivate: boolean;
   clientMode: boolean;
+  dialogueEnabled?: boolean;
 }): IncomingRoute {
   if (input.isOwner && input.isPrivate && !input.clientMode) {
-    return "owner_notice";
+    return input.dialogueEnabled ? "owner_dialogue" : "owner_notice";
   }
   return "client";
 }
