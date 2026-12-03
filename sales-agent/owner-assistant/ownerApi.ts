@@ -9,6 +9,7 @@ export type OwnerApiErrorKind =
   | "rate_limited"
   | "not_found"
   | "already_consumed"
+  | "already_submitted"
   | "state_conflict"
   | "invalid_transition"
   | "token_expired"
@@ -214,6 +215,7 @@ async function mapHttpError(res: Response): Promise<OwnerApiError> {
   if (res.status === 404) return new OwnerApiError("not_found", res.status, code);
   if (res.status === 409) {
     if (code === "already_consumed") return new OwnerApiError("already_consumed", res.status, code);
+    if (code === "already_submitted") return new OwnerApiError("already_submitted", res.status, code);
     if (code === "invalid_transition") return new OwnerApiError("invalid_transition", res.status, code);
     return new OwnerApiError("state_conflict", res.status, code);
   }
@@ -589,6 +591,66 @@ export async function postMailResult(
   );
 }
 
+export type DisputeArtifactSummary = {
+  id: string;
+  kind: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  sha256: string;
+  blurred: boolean;
+  created_at: string;
+};
+
+export type DisputeAuditEntry = {
+  id: string;
+  step: string;
+  actor: string;
+  created_at: string;
+};
+
+export type OwnerDisputeStatus = {
+  id: string;
+  processor: string;
+  external_dispute_id: string;
+  kind: string;
+  status: string;
+  contest_state: string;
+  reason: string;
+  amount_minor: number;
+  currency: string;
+  order_id?: string;
+  customer?: string;
+  auto_contest_stopped: boolean;
+  submission_idempotency_key?: string;
+  submitted_at?: string;
+  response_due_at?: string;
+  opened_at: string;
+  resolved_at?: string;
+  retry_count: number;
+  last_error?: string;
+  admin_evidence_path: string;
+  artifacts?: DisputeArtifactSummary[];
+  recent_audit?: DisputeAuditEntry[];
+  stop_button?: ActionButton;
+  can_stop: boolean;
+};
+
+export async function fetchOwnerDispute(
+  telegramId: string,
+  disputeId: string,
+  deps?: OwnerApiDeps
+): Promise<OwnerDisputeStatus> {
+  const body = await ownerApiGet<{ dispute?: OwnerDisputeStatus }>(
+    `/api/owner/disputes/${encodeURIComponent(disputeId.trim())}`,
+    telegramId,
+    {},
+    deps
+  );
+  if (!body.dispute) throw new OwnerApiError("not_found", 404);
+  return body.dispute;
+}
+
 /** Public readiness probe (no secret). */
 export async function probeSiteReady(
   deps: { fetchImpl?: typeof fetch; baseUrl?: string } = {}
@@ -623,6 +685,8 @@ export function ownerApiErrorText(err: unknown): string {
       return "Данные или токен не найдены.";
     case "already_consumed":
       return "Это действие уже выполнено ранее.";
+    case "already_submitted":
+      return "Доказательства уже отправлены в PayPal — остановить авто-оспаривание нельзя.";
     case "state_conflict":
       return "Состояние заказа уже изменилось. Обнови список через /pending.";
     case "invalid_transition":

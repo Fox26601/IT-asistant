@@ -18,6 +18,10 @@ import {
 } from "../../messaging/ownerNotify.js";
 import { handleOwnerEvent } from "../../owner-assistant/ownerEventHandler.js";
 import { handleRenderDeploy } from "../../owner-assistant/renderDeploy.js";
+import {
+  renderDisputeEvidence,
+  type DisputeRendererDeps,
+} from "../../owner-assistant/disputeRenderer.js";
 import { pgEventStore } from "../../owner-assistant/stores.js";
 import {
   sendCorpMail,
@@ -158,7 +162,7 @@ function rateLimited(
   return rateLimit(clientKey(c, route), { limit, windowMs });
 }
 
-export function createWebApp() {
+export function createWebApp(deps: { renderEvidence?: DisputeRendererDeps } = {}) {
   const app = new Hono();
   app.use("*", createCorsMiddleware());
 
@@ -333,6 +337,35 @@ export function createWebApp() {
         store: pgEventStore,
         send: sendOwnerPrivateText,
       }
+    );
+    return c.json(result.body, result.status as 200);
+  });
+
+  /**
+   * Isolated dispute evidence renderer (Phase 4A).
+   * Auth: X-Evidence-Renderer-Secret; strict SSRF allowlist on SITE_BASE_URL evidence-view.
+   */
+  app.post("/internal/render-evidence", async (c) => {
+    const rl = rateLimited(c, "render-evidence", 60, 60_000);
+    if (!rl.allowed) {
+      return c.json({ ok: false, error: "rate_limited" }, 429);
+    }
+    let body: {
+      dispute_id?: string;
+      evidence_view_url?: string;
+      unblur_frames?: boolean;
+    } = {};
+    try {
+      body = (await c.req.json()) as typeof body;
+    } catch {
+      return c.json({ ok: false, error: "invalid_json" }, 400);
+    }
+    const result = await renderDisputeEvidence(
+      {
+        secretHeader: c.req.header("x-evidence-renderer-secret"),
+        body,
+      },
+      deps.renderEvidence
     );
     return c.json(result.body, result.status as 200);
   });

@@ -13,6 +13,15 @@ export type OwnerEvent = {
 export const OWNER_EVENT_TYPES = [
   "payment.paid",
   "payment.dispute",
+  "dispute.opened",
+  "dispute.collecting",
+  "dispute.assembled",
+  "dispute.submitted",
+  "dispute.provider_updated",
+  "dispute.resolved",
+  "dispute.deadline_warning",
+  "dispute.escalated",
+  "dispute.stopped",
   "subscription.payment_failed",
   "subscription.cancelled",
   "physical_order.shipped",
@@ -107,17 +116,106 @@ export function formatOwnerEvent(ev: OwnerEvent): string {
     }
     case "payment.dispute": {
       const title = DISPUTE_KIND_RU[safeText(d.dispute_kind, 20)] ?? "Спор по платежу";
+      const isAuto = Boolean(d.auto_contest);
       return join([
-        `${prefix(ev.severity, "⚠️")} ${title}`,
+        isAuto
+          ? `${prefix(ev.severity, "🚨")} Шаг 1/6: ${title} открыт (авто-оспаривание)`
+          : `${prefix(ev.severity, "⚠️")} ${title}`,
         amountLine(d),
         line("Статус", safeText(d.status, 30)),
         line("Причина", safeText(d.reason, 80)),
         line("Клиент", safeText(d.customer, 60)),
         line("Процессор", safeText(d.processor, 20)),
         line("Ref", shortRef(d.dispute_ref, 10)),
+        line("Заказ", d.order_id ? `…${shortRef(d.order_id)}` : ""),
         line("Ответить до", safeIso(d.response_due_at)),
+        line("Доказательства", safeText(d.admin_evidence_path, 120)),
       ]);
     }
+    case "dispute.opened":
+      return join([
+        `${prefix(ev.severity, "🚨")} Шаг 1/6: Диспут открыт`,
+        amountLine(d),
+        line("Статус", safeText(d.status, 30)),
+        line("Причина", safeText(d.reason, 80)),
+        line("Клиент", safeText(d.customer, 60)),
+        line("Процессор", safeText(d.processor, 20)),
+        line("Ref", shortRef(d.dispute_ref || d.external_dispute_id, 12)),
+        line("Ответить до", safeIso(d.response_due_at)),
+        line("Доказательства", safeText(d.admin_evidence_path, 120)),
+      ]);
+    case "dispute.collecting":
+      return join([
+        `${prefix(ev.severity, "🔍")} Шаг 2/6: Сбор доказательств по диспуту`,
+        line("Ref", shortRef(d.dispute_ref || d.external_dispute_id, 12)),
+        line("Заказ", d.order_id ? `…${shortRef(d.order_id)}` : ""),
+        line("Доказательства", safeText(d.admin_evidence_path, 120)),
+      ]);
+    case "dispute.assembled": {
+      const files = Array.isArray(d.artifacts)
+        ? d.artifacts
+            .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+            .slice(0, 6)
+            .map((x) => safeText(x, 60))
+            .join(", ")
+        : "";
+      return join([
+        `${prefix(ev.severity, "📦")} Шаг 3/6: Пакет доказательств собран`,
+        line("Ref", shortRef(d.dispute_ref || d.external_dispute_id, 12)),
+        line("Файлы", files),
+        d.blurred !== undefined ? line("Превью размыто", d.blurred ? "да" : "нет") : null,
+        line("Доказательства", safeText(d.admin_evidence_path, 120)),
+      ]);
+    }
+    case "dispute.submitted":
+      return join([
+        `${prefix(ev.severity, "✅")} Шаг 4/6: Доказательства отправлены в PayPal`,
+        amountLine(d),
+        line("Ref", shortRef(d.dispute_ref || d.external_dispute_id, 12)),
+        line("Idempotency Key", shortRef(d.submission_idempotency_key, 12)),
+        line("PayPal Status", safeText(d.provider_status, 32)),
+        line("Доказательства", safeText(d.admin_evidence_path, 120)),
+      ]);
+    case "dispute.provider_updated":
+      return join([
+        `${prefix(ev.severity, "🔄")} Шаг 5/6: PayPal обновил статус диспута`,
+        line("Ref", shortRef(d.dispute_ref || d.external_dispute_id, 12)),
+        line("Статус", safeText(d.status, 32)),
+        line("Состояние", safeText(d.contest_state, 32)),
+        line("Доказательства", safeText(d.admin_evidence_path, 120)),
+      ]);
+    case "dispute.resolved":
+      return join([
+        `${prefix(ev.severity, "🏁")} Шаг 6/6: Диспут закрыт`,
+        amountLine(d),
+        line("Ref", shortRef(d.dispute_ref || d.external_dispute_id, 12)),
+        line("Итог", safeText(d.status, 32)),
+        line("Доказательства", safeText(d.admin_evidence_path, 120)),
+      ]);
+    case "dispute.deadline_warning":
+      return join([
+        `${prefix(ev.severity, "⏰")} Дедлайн ответа по диспуту (${safeText(d.window, 16)})`,
+        amountLine(d),
+        line("Ref", shortRef(d.dispute_ref || d.external_dispute_id, 12)),
+        line("Состояние", safeText(d.contest_state, 32)),
+        line("Ответить до", safeIso(d.response_due_at)),
+        line("Доказательства", safeText(d.admin_evidence_path, 120)),
+      ]);
+    case "dispute.escalated":
+      return join([
+        `${prefix(ev.severity, "🚨")} Диспут требует ручной проверки`,
+        amountLine(d),
+        line("Ref", shortRef(d.dispute_ref || d.external_dispute_id, 12)),
+        line("Причина эскалации", safeText(d.reason, 80)),
+        line("Ответить до", safeIso(d.response_due_at)),
+        line("Доказательства", safeText(d.admin_evidence_path, 120)),
+      ]);
+    case "dispute.stopped":
+      return join([
+        `${prefix(ev.severity, "🛑")} Авто-оспаривание остановлено владельцем`,
+        line("Ref", shortRef(d.dispute_ref || d.external_dispute_id, 12)),
+        line("Доказательства", safeText(d.admin_evidence_path, 120)),
+      ]);
     case "subscription.payment_failed":
       return join([
         `${prefix(ev.severity, "⚠️")} Не прошёл платёж по подписке`,
