@@ -15,6 +15,14 @@ export function safeText(value: unknown, max = 80): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
+/** Masks e-mails and phone numbers but keeps line structure; for multi-line model output. */
+export function maskPii(value: string): string {
+  return value
+    .replace(CONTROL_RE, " ")
+    .replace(EMAIL_RE, (m) => maskEmail(m))
+    .replace(PHONE_RE, (m) => maskPhone(m));
+}
+
 export function maskEmail(email: string): string {
   const at = email.indexOf("@");
   if (at < 1) return "***";

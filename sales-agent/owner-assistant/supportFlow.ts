@@ -99,7 +99,7 @@ export function formatReplyCard(d: ReplyDraft, customer: string, mailEnabled: bo
   return { text: lines.join("\n"), keyboard: kb };
 }
 
-async function createDraftForThread(
+export async function createDraftForThread(
   ownerId: string,
   threadId: string,
   deps: OwnerSupportDeps,

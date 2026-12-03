@@ -146,6 +146,10 @@ Owner-only commands (private chat, allowlisted owner):
 
 Every send is a two-step confirmation on the site (`mail.send`, `support.reply_chat`). The default mailbox is `kiniks`; the personal Gmail mailbox needs its own confirmation. Sending is refused unless `OWNER_MAIL_ENABLED=true`; drafts and the summary keep working. Mail goes out through a policy layer (one recipient, no CR/LF, denylist, no attachments, Postgres quota of `OWNER_MAIL_HOURLY_LIMIT` per hour and `OWNER_MAIL_DAILY_LIMIT` per day). Draft tables `owner_mail_drafts` and `owner_reply_drafts` are created by `ensureSchema()`.
 
+### Owner dialogue (read-only)
+
+With `OWNER_DIALOGUE_ENABLED=true`, free text from an allowlisted owner in a private chat goes to a separate Gemini contour. It can only call parameterized read tools backed by `/api/owner/*` (orders, digest, stuck items, intake status, audit log, support summary, dispute) and `create_reply_draft` / `create_mail_draft`, which reuse the existing draft flows. There is no SQL, no write or send tool, and no confirmation tool: the owner presses the buttons. Tool data is rendered by server formatters and shown verbatim; the model only sees it wrapped in `<untrusted_customer_data>` (truncated, PII-masked, forged tags neutralised) and adds a short comment that is stripped of secrets, links, contacts and non-whitelisted commands. Limits: 3 model rounds, 6 tool calls, `OWNER_DIALOGUE_HOURLY_LIMIT` requests per hour per owner. Groups, other accounts and `/client` test mode never reach it.
+
 ## Ops alerts (site → Telegram owner)
 
 The website posts structured ops alerts here; the agent forwards them to `OWNER_TELEGRAM_CHAT_ID` (same bot as booking leads). Auth: header `x-webhook-secret` = `WEBHOOK_SECRET` (query `?secret=` is rejected).
