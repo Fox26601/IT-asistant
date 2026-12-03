@@ -32,20 +32,27 @@ import {
   fetchDigest,
   fetchHealth,
   fetchOrders,
+  fetchOwnerDispute,
   fetchStuck,
   ownerApiErrorText,
   probeSiteReady,
   type OwnerDigest,
+  type OwnerDisputeStatus,
   type OwnerHealth,
   type OwnerOrderItem,
   type OwnerStuckReport,
 } from "../owner-assistant/ownerApi.js";
 import {
   formatDigest,
+  formatDisputeStatus,
   formatHealth,
   formatOrders,
   formatStuck,
 } from "../owner-assistant/digestFormat.js";
+import {
+  buildActionInlineKeyboard,
+  extractActionButtons,
+} from "../owner-assistant/eventFormat.js";
 import {
   defaultOwnerWriteDeps,
   handleOwnerCallbackQuery,
@@ -74,6 +81,7 @@ export type OwnerReads = {
   digest(id: string, period: "daily" | "weekly"): Promise<OwnerDigest>;
   health(id: string): Promise<OwnerHealth>;
   siteReady(): Promise<boolean>;
+  dispute?(id: string, disputeId: string): Promise<OwnerDisputeStatus>;
 };
 
 const defaultOwnerReads: OwnerReads = {
@@ -82,6 +90,7 @@ const defaultOwnerReads: OwnerReads = {
   digest: (id, period) => fetchDigest(id, period),
   health: (id) => fetchHealth(id),
   siteReady: () => probeSiteReady(),
+  dispute: (id, disputeId) => fetchOwnerDispute(id, disputeId),
 };
 
 
@@ -272,6 +281,7 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
           "/pause — pause or resume bookings and customs intake",
           "/mail — draft an e-mail to an order's customer (confirm by button)",
           "/support — support inbox summary and reply drafts",
+          "/dispute <id> — dispute status, evidence and auto-contest control",
           "/status — system status",
           "/client — try the client flow",
         ].join("\n")
@@ -334,6 +344,36 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
 
   bot.command("reply", ownerCommand(async (ctx, ownerId) => {
     await handleReplyCommand(ctx, ownerId, support);
+  }));
+
+  bot.command("dispute", ownerCommand(async (ctx, ownerId) => {
+    const disputeId = ctx.match?.toString().trim() ?? "";
+    if (!disputeId) {
+      await ctx.reply("Использование: /dispute <id>");
+      return;
+    }
+    const readDispute = reads.dispute ?? defaultOwnerReads.dispute!;
+    const d = await readDispute(ownerId, disputeId);
+    const buttons = extractActionButtons(d.stop_button ? [d.stop_button] : []);
+    if (!buttons.length && d.can_stop && writes.assistantEnabled) {
+      const issued = await writes.issue(ownerId, {
+        action: "dispute.stop_auto",
+        object_type: "payment_dispute",
+        object_id: d.id,
+      });
+      if (issued.token) {
+        buttons.push({
+          label: "🛑 Стоп авто-оспаривание",
+          token: issued.token,
+          action: "dispute.stop_auto",
+        });
+      }
+    }
+    const keyboard = buildActionInlineKeyboard(buttons);
+    await ctx.reply(
+      formatDisputeStatus(d),
+      keyboard ? { reply_markup: keyboard } : undefined
+    );
   }));
 
   bot.on("callback_query:data", async (ctx) => {

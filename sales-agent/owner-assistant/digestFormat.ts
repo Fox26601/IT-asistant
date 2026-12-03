@@ -2,6 +2,7 @@ import type {
   IntakeChannelState,
   IntakePauseStatus,
   OwnerDigest,
+  OwnerDisputeStatus,
   OwnerHealth,
   OwnerOrderItem,
   OwnerStuckItem,
@@ -162,4 +163,41 @@ export function formatRenderDeploy(status: RenderDeployStatus, serviceId: string
     canceled: "⚠️ Деплой отменён",
   };
   return tail ? `${head[status]}\n${tail}` : head[status];
+}
+
+export function formatDisputeStatus(d: OwnerDisputeStatus): string {
+  const out: string[] = [
+    `⚖️ Диспут ${safeText(d.external_dispute_id || d.id, 64)}`,
+    `Сумма: ${formatMoney(d.amount_minor, d.currency)}`,
+    `Процессор: ${safeText(d.processor, 20)} · Тип: ${safeText(d.kind, 24)}`,
+    `Статус: ${safeText(d.status, 32)} · Авто-этап: ${safeText(d.contest_state, 32)}`,
+  ];
+  if (d.auto_contest_stopped) out.push("Авто-оспаривание: 🛑 остановлено владельцем");
+  if (d.reason) out.push(`Причина: ${safeText(d.reason, 120)}`);
+  if (d.customer) out.push(`Клиент: ${safeText(d.customer, 60)}`);
+  if (d.order_id) out.push(`Заказ: …${shortRef(d.order_id)}`);
+  if (safeIso(d.response_due_at)) out.push(`Ответить до: ${safeIso(d.response_due_at)}`);
+  if (d.submission_idempotency_key) {
+    out.push(`Idempotency Key: …${shortRef(d.submission_idempotency_key, 12)}`);
+  }
+  if (safeIso(d.submitted_at)) out.push(`Отправлено: ${safeIso(d.submitted_at)}`);
+  if (d.last_error) out.push(`Ошибка: ${safeText(d.last_error, 140)}`);
+  if (d.artifacts?.length) {
+    const list = d.artifacts
+      .slice(0, 6)
+      .map((a) => `${safeText(a.filename, 48)} (${a.blurred ? "размыто" : "открыто"}, ${a.size_bytes} Б)`)
+      .join(", ");
+    out.push(`Артефакты (${d.artifacts.length}): ${list}`);
+  }
+  if (d.recent_audit?.length) {
+    const steps = d.recent_audit
+      .slice(0, 5)
+      .map((a) => `${safeText(a.step, 32)} (${safeText(a.actor, 24)})`)
+      .join(" → ");
+    out.push(`Аудит: ${steps}`);
+  }
+  if (d.admin_evidence_path) {
+    out.push(`Доказательства: ${safeText(d.admin_evidence_path, 140)}`);
+  }
+  return out.join("\n");
 }

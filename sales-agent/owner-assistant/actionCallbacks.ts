@@ -59,6 +59,7 @@ const ACTION_DONE_RU: Record<string, string> = {
   "physical_order.mark_shipped": "📦 Физический заказ отмечен отправленным",
   "physical_order.cancel": "❌ Физический заказ отменён",
   "intake.set_pause": "⏸ Настройки приёма заказов обновлены",
+  "dispute.stop_auto": "🛑 Авто-оспаривание остановлено",
 };
 
 const ACTION_CONFIRM_RU: Record<string, string> = {
@@ -93,6 +94,9 @@ function summarizeOutcome(res: {
         : safeText(res.object_id, 20);
     if (res.status === "active") return `▶️ Приём возобновлён (${target})`;
     return `⏸ Приём поставлен на паузу (${target})`;
+  }
+  if (res.action === "dispute.stop_auto") {
+    return `🛑 Авто-оспаривание диспута остановлено (id: …${shortRef(res.object_id)}) [${safeText(res.status, 24)}]`;
   }
   const head = ACTION_DONE_RU[res.action] ?? `✅ Выполнено (${safeText(res.action, 40)})`;
   const ref = res.object_id ? ` · заказ …${shortRef(res.object_id)}` : "";

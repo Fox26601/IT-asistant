@@ -74,6 +74,12 @@ export const config = {
   ownerAssistantEnabled: required("OWNER_ASSISTANT_ENABLED", "false") === "true",
   /** Phase 3 kill-switch: owner-confirmed mail and support replies are sent only when explicitly "true". */
   ownerMailEnabled: required("OWNER_MAIL_ENABLED", "false") === "true",
+  /** Phase 4A evidence renderer auth secret (X-Evidence-Renderer-Secret). */
+  evidenceRendererSecret: required("EVIDENCE_RENDERER_SECRET"),
+  /** Phase 4A: false (default) keeps dispute evidence previews blurred. */
+  disputeEvidenceUnblurFrames: required("DISPUTE_EVIDENCE_UNBLUR_FRAMES", "false") === "true",
+  /** Optional remote browser WS endpoint for rendering; serverless fallback works without it. */
+  evidenceBrowserWsUrl: required("EVIDENCE_BROWSER_WS_URL"),
   /** Comma list; entries with "@" deny one address, others deny a whole domain. */
   ownerMailDeny: required("OWNER_MAIL_DENY_DOMAINS", "example-blocked.test"),
   ownerMailHourlyLimit: Number(required("OWNER_MAIL_HOURLY_LIMIT", "10")) || 10,
