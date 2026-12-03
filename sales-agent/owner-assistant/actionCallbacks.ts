@@ -60,7 +60,21 @@ const ACTION_DONE_RU: Record<string, string> = {
   "physical_order.cancel": "❌ Физический заказ отменён",
   "intake.set_pause": "⏸ Настройки приёма заказов обновлены",
   "dispute.stop_auto": "🛑 Авто-оспаривание остановлено",
+  "report.dismiss": "🚫 Жалоба отклонена",
+  "report.resolve": "✅ Жалоба закрыта как решённая",
+  "report.takedown": "🗑 Контент снят, жалоба закрыта",
+  "creator.approve": "✅ Креатор активирован",
+  "creator.disable": "⛔ Креатор отключён",
 };
+
+const OBJECT_LABEL_RU: Record<string, string> = {
+  content_report: "жалоба",
+  creator_profile: "креатор",
+};
+
+function objectLabelRu(objectType: string | undefined): string {
+  return (objectType && OBJECT_LABEL_RU[objectType]) || "заказ";
+}
 
 const ACTION_CONFIRM_RU: Record<string, string> = {
   "booking.cancel": "⚠️ Подтвердить отмену брони?",
@@ -69,9 +83,12 @@ const ACTION_CONFIRM_RU: Record<string, string> = {
   "physical_order.mark_shipped": "⚠️ Отметить физический заказ отправленным?",
   "physical_order.cancel": "⚠️ Подтвердить отмену физического заказа?",
   "intake.set_pause": "⚠️ Подтвердить изменение режима приёма?",
+  "report.takedown": "⚠️ Снять контент и закрыть жалобу? Контент будет скрыт с сайта.",
+  "creator.approve": "⚠️ Активировать креатора? Профиль станет публичным.",
+  "creator.disable": "⚠️ Отключить креатора? Профиль пропадёт с сайта.",
 };
 
-function buildConfirmKeyboard(confirmToken: string): InlineKeyboard {
+export function buildConfirmKeyboard(confirmToken: string): InlineKeyboard {
   const cbData = `oa2:${confirmToken}`;
   if (Buffer.byteLength(cbData, "utf8") > 64) {
     throw new Error("confirm_token exceeds telegram callback_data limit");
@@ -99,12 +116,12 @@ function summarizeOutcome(res: {
     return `🛑 Авто-оспаривание диспута остановлено (id: …${shortRef(res.object_id)}) [${safeText(res.status, 24)}]`;
   }
   const head = ACTION_DONE_RU[res.action] ?? `✅ Выполнено (${safeText(res.action, 40)})`;
-  const ref = res.object_id ? ` · заказ …${shortRef(res.object_id)}` : "";
+  const ref = res.object_id ? ` · ${objectLabelRu(res.object_type)} …${shortRef(res.object_id)}` : "";
   const st = res.status ? ` [${safeText(res.status, 24)}]` : "";
   return `${head}${ref}${st}`;
 }
 
-function formatConfirmPrompt(
+export function formatConfirmPrompt(
   stepRes: StepActionResult,
   baseText: string,
   pauseSpec?: PauseActionSpec
@@ -138,7 +155,13 @@ function formatConfirmPrompt(
     }
   } else {
     lines.push(ACTION_CONFIRM_RU[stepRes.action] ?? `⚠️ Подтвердить ${safeText(stepRes.action, 40)}?`);
-    if (stepRes.object_id) lines.push(`Заказ: …${shortRef(stepRes.object_id)}`);
+    if (stepRes.object_id) {
+      const label = objectLabelRu(stepRes.object_type);
+      lines.push(`${label[0].toUpperCase()}${label.slice(1)}: …${shortRef(stepRes.object_id)}`);
+    }
+    if (typeof stepRes.preview?.summary === "string" && stepRes.preview.summary) {
+      lines.push(`Детали: ${safeText(stepRes.preview.summary, 300)}`);
+    }
     const curStatus =
       stepRes.expected_status ??
       (typeof stepRes.preview?.current_status === "string"

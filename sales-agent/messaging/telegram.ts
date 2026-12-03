@@ -66,6 +66,15 @@ import {
   type OwnerWriteDeps,
 } from "../owner-assistant/actionCallbacks.js";
 import {
+  defaultOwnerModerationDeps,
+  handleCreatorsCommand,
+  handleModerationCallback,
+  handleModerationCommand,
+  handleTakedownCommand,
+  handleTakedownReply,
+  type OwnerModerationDeps,
+} from "../owner-assistant/moderationFlow.js";
+import {
   defaultOwnerMailDeps,
   handleMailCallback,
   handleMailCommand,
@@ -112,6 +121,7 @@ export type ClientBotDeps = {
   ownerReads?: OwnerReads;
   ownerWrites?: OwnerWriteDeps;
   ownerMail?: OwnerMailDeps;
+  ownerModeration?: OwnerModerationDeps;
   ownerSupport?: OwnerSupportDeps;
   ownerDialogue?: OwnerDialogueDeps;
   ownerMode?: OwnerModeStore;
@@ -130,6 +140,7 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
   const reads = deps.ownerReads ?? defaultOwnerReads;
   const writes = deps.ownerWrites ?? defaultOwnerWriteDeps();
   const mail = deps.ownerMail ?? defaultOwnerMailDeps();
+  const moderation = deps.ownerModeration ?? defaultOwnerModerationDeps();
   const support = deps.ownerSupport ?? defaultOwnerSupportDeps(mail);
   const dialogue = deps.ownerDialogue ?? defaultOwnerDialogueDeps(support, mail, ownerAllowlist);
   const ownerMode = deps.ownerMode ?? metaOwnerModeStore;
@@ -296,6 +307,9 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
           "/mail — draft an e-mail to an order's customer (confirm by button)",
           "/support — support inbox summary and reply drafts",
           "/dispute <id> — dispute status, evidence and auto-contest control",
+          "/moderation — pending content reports (dismiss, resolve, takedown by button)",
+          "/creators [active] — creators awaiting activation (approve needs KYC)",
+          "/takedown <report id> <reason> — hide reported content (confirm by button)",
           "/status — system status",
           "/client — try the client flow",
         ].join("\n")
@@ -360,6 +374,18 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
     await handleReplyCommand(ctx, ownerId, support);
   }));
 
+  bot.command("moderation", ownerCommand(async (ctx, ownerId) => {
+    await handleModerationCommand(ctx, ownerId, moderation);
+  }));
+
+  bot.command("creators", ownerCommand(async (ctx, ownerId) => {
+    await handleCreatorsCommand(ctx, ownerId, moderation);
+  }));
+
+  bot.command("takedown", ownerCommand(async (ctx, ownerId) => {
+    await handleTakedownCommand(ctx, ownerId, moderation);
+  }));
+
   bot.command("dispute", ownerCommand(async (ctx, ownerId) => {
     const disputeId = ctx.match?.toString().trim() ?? "";
     if (!disputeId) {
@@ -391,6 +417,7 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
   }));
 
   bot.on("callback_query:data", async (ctx) => {
+    if (await handleModerationCallback(ctx, ownerAllowlist, moderation)) return;
     if (await handleMailCallback(ctx, ownerAllowlist, mail)) return;
     if (await handleSupportCallback(ctx, ownerAllowlist, support)) return;
     await handleOwnerCallbackQuery(ctx, ownerAllowlist, writes);
@@ -420,6 +447,7 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
 
   bot.on("message:text", async (ctx) => {
     if (ctx.message.text.startsWith("/")) return;
+    if (await handleTakedownReply(ctx, ownerAllowlist, moderation)) return;
     if (await ownerHandled(ctx, ctx.message.text)) return;
     await clientTurn(ctx, ctx.message.text);
   });

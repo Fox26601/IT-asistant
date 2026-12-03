@@ -12,6 +12,7 @@ export type OwnerApiErrorKind =
   | "already_submitted"
   | "state_conflict"
   | "invalid_transition"
+  | "kyc_required"
   | "token_expired"
   | "bad_request"
   | "upstream";
@@ -217,6 +218,7 @@ async function mapHttpError(res: Response): Promise<OwnerApiError> {
     if (code === "already_consumed") return new OwnerApiError("already_consumed", res.status, code);
     if (code === "already_submitted") return new OwnerApiError("already_submitted", res.status, code);
     if (code === "invalid_transition") return new OwnerApiError("invalid_transition", res.status, code);
+    if (code === "kyc_required") return new OwnerApiError("kyc_required", res.status, code);
     return new OwnerApiError("state_conflict", res.status, code);
   }
   if (res.status === 410) return new OwnerApiError("token_expired", res.status, code);
@@ -651,6 +653,90 @@ export async function fetchOwnerDispute(
   return body.dispute;
 }
 
+export type ModerationQueueItem = {
+  id: string;
+  status: string;
+  version: number;
+  reason: string;
+  detail?: string;
+  reporter?: string;
+  created_at: string;
+  content_id?: string;
+  content_title?: string;
+  content_kind?: string;
+  content_published: boolean;
+  creator_slug?: string;
+  can_takedown: boolean;
+  admin_path?: string;
+  buttons?: ActionButton[];
+};
+
+export type ModerationQueue = {
+  pending: number;
+  items: ModerationQueueItem[];
+  actions_enabled: boolean;
+};
+
+export type CreatorListItem = {
+  id: string;
+  slug: string;
+  display_name: string;
+  enabled: boolean;
+  version: number;
+  kyc_verified: boolean;
+  kyc_verified_at?: string;
+  owner?: string;
+  created_at: string;
+  admin_path?: string;
+  buttons?: ActionButton[];
+  approve_blocked?: string;
+};
+
+export type CreatorList = {
+  state: "pending" | "enabled";
+  total: number;
+  items: CreatorListItem[];
+  actions_enabled: boolean;
+};
+
+export async function fetchModerationQueue(
+  telegramId: string,
+  limit = 10,
+  deps?: OwnerApiDeps
+): Promise<ModerationQueue> {
+  const body = await ownerApiGet<Partial<ModerationQueue>>(
+    "/api/owner/moderation/queue",
+    telegramId,
+    { limit },
+    deps
+  );
+  return {
+    pending: Number(body.pending) || 0,
+    items: asList<ModerationQueueItem>(body.items),
+    actions_enabled: body.actions_enabled === true,
+  };
+}
+
+export async function fetchPendingCreators(
+  telegramId: string,
+  state: "pending" | "enabled" = "pending",
+  limit = 10,
+  deps?: OwnerApiDeps
+): Promise<CreatorList> {
+  const body = await ownerApiGet<Partial<CreatorList>>(
+    "/api/owner/creators/pending",
+    telegramId,
+    { state, limit },
+    deps
+  );
+  return {
+    state: body.state === "enabled" ? "enabled" : "pending",
+    total: Number(body.total) || 0,
+    items: asList<CreatorListItem>(body.items),
+    actions_enabled: body.actions_enabled === true,
+  };
+}
+
 /** Public readiness probe (no secret). */
 export async function probeSiteReady(
   deps: { fetchImpl?: typeof fetch; baseUrl?: string } = {}
@@ -688,11 +774,13 @@ export function ownerApiErrorText(err: unknown): string {
     case "already_submitted":
       return "Доказательства уже отправлены в PayPal — остановить авто-оспаривание нельзя.";
     case "state_conflict":
-      return "Состояние заказа уже изменилось. Обнови список через /pending.";
+      return "Состояние объекта уже изменилось. Обнови список (/pending, /moderation, /creators).";
     case "invalid_transition":
-      return "Это действие недоступно для текущего статуса заказа.";
+      return "Это действие недоступно для текущего статуса.";
+    case "kyc_required":
+      return "Креатора нельзя активировать: нет отметки KYC. Поставь отметку в админке и повтори.";
     case "token_expired":
-      return "Срок действия кнопки истёк. Запроси актуальный список через /pending.";
+      return "Срок действия кнопки истёк. Запроси актуальный список заново.";
     case "bad_request":
       return "Некорректные параметры действия.";
     default:
