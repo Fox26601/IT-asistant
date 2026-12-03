@@ -164,6 +164,7 @@ export type ExecuteActionResult = {
   object_id: string;
   status: string;
   version: number;
+  preview?: Record<string, unknown>;
 };
 
 export type AuditEntry = {
@@ -440,6 +441,150 @@ export async function executeOwnerAction(
     telegramId,
     { token },
     { idempotencyKey },
+    deps
+  );
+}
+
+export type SupportThreadItem = {
+  thread_id: string;
+  customer: string;
+  last_message_at: string;
+  awaiting_hours: number;
+  preview: string;
+};
+
+export type SupportStashItem = {
+  kind: string;
+  topic: string;
+  customer: string;
+  preview: string;
+  created_at: string;
+};
+
+export type SupportEscalationItem = {
+  id: string;
+  assistant: string;
+  topic: string;
+  question: string;
+  occurrences: number;
+  last_seen_at: string;
+};
+
+export type SupportVoiceTicketItem = {
+  id: string;
+  kind: string;
+  status: string;
+  priority: string;
+  subject: string;
+  created_at: string;
+};
+
+export type SupportSummary = {
+  generated_at: string;
+  threads_awaiting: number;
+  threads: SupportThreadItem[];
+  stash_open: number;
+  stash: SupportStashItem[];
+  escalations_open: number;
+  escalations: SupportEscalationItem[];
+  voice_tickets_open: number;
+  voice_tickets: SupportVoiceTicketItem[];
+};
+
+export type SupportThreadMessage = {
+  role: "customer" | "support" | "system" | string;
+  body: string;
+  created_at: string;
+};
+
+export type SupportThreadDetail = {
+  thread_id: string;
+  customer: string;
+  messages: SupportThreadMessage[];
+};
+
+function asList<T>(v: unknown): T[] {
+  return Array.isArray(v) ? (v as T[]) : [];
+}
+
+export async function fetchSupportSummary(
+  telegramId: string,
+  deps?: OwnerApiDeps
+): Promise<SupportSummary> {
+  const body = await ownerApiGet<{ summary?: Partial<SupportSummary> }>(
+    "/api/owner/support/summary",
+    telegramId,
+    {},
+    deps
+  );
+  const s = body.summary ?? {};
+  return {
+    generated_at: typeof s.generated_at === "string" ? s.generated_at : "",
+    threads_awaiting: Number(s.threads_awaiting) || 0,
+    threads: asList<SupportThreadItem>(s.threads),
+    stash_open: Number(s.stash_open) || 0,
+    stash: asList<SupportStashItem>(s.stash),
+    escalations_open: Number(s.escalations_open) || 0,
+    escalations: asList<SupportEscalationItem>(s.escalations),
+    voice_tickets_open: Number(s.voice_tickets_open) || 0,
+    voice_tickets: asList<SupportVoiceTicketItem>(s.voice_tickets),
+  };
+}
+
+export async function fetchSupportThread(
+  telegramId: string,
+  threadId: string,
+  deps?: OwnerApiDeps
+): Promise<SupportThreadDetail> {
+  const body = await ownerApiGet<{ thread?: Partial<SupportThreadDetail> }>(
+    `/api/owner/support/threads/${encodeURIComponent(threadId)}`,
+    telegramId,
+    {},
+    deps
+  );
+  const t = body.thread ?? {};
+  return {
+    thread_id: typeof t.thread_id === "string" ? t.thread_id : threadId,
+    customer: typeof t.customer === "string" ? t.customer : "",
+    messages: asList<SupportThreadMessage>(t.messages),
+  };
+}
+
+/** Customer address of an order or support thread, resolved by the site from its database. */
+export async function fetchOrderRecipient(
+  telegramId: string,
+  kind: string,
+  id: string,
+  deps?: OwnerApiDeps
+): Promise<string> {
+  const body = await ownerApiGet<{ recipient?: unknown }>(
+    `/api/owner/orders/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/recipient`,
+    telegramId,
+    {},
+    deps
+  );
+  const recipient = typeof body.recipient === "string" ? body.recipient.trim().toLowerCase() : "";
+  if (!recipient) throw new OwnerApiError("not_found", 404);
+  return recipient;
+}
+
+/** Reports the delivery outcome of a mail the site authorized; the site records it once. */
+export async function postMailResult(
+  telegramId: string,
+  draftId: string,
+  outcome: "sent" | "failed",
+  errorCode?: string,
+  deps?: OwnerApiDeps
+): Promise<void> {
+  await ownerApiPost<{ ok: boolean }>(
+    "/api/owner/mail/result",
+    telegramId,
+    {
+      draft_id: draftId,
+      outcome,
+      error_code: outcome === "failed" ? (errorCode ?? "provider_error").slice(0, 64) : "",
+    },
+    {},
     deps
   );
 }

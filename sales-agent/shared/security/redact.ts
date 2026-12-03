@@ -5,7 +5,7 @@ const SECRET_PATTERNS: RegExp[] = [
   /re_[A-Za-z0-9]{20,}/g,
   /Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
   /x-webhook-secret["'\s:=]+[^\s"',]+/gi,
-  /postgresql:\/\/[^:\s]+:[^@\s]+@/gi,
+  /postgres(?:ql)?:\/\/[^:\s]+:[^@\s]+@/gi,
   /TELEGRAM_BOT_TOKEN["'\s:=]+[^\s"',]+/gi,
   /GEMINI_API_KEY["'\s:=]+[^\s"',]+/gi,
   /WEBHOOK_SECRET["'\s:=]+[^\s"',]+/gi,

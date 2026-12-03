@@ -136,6 +136,16 @@ Redeploy the site. Form proxy: `POST {SALES_AGENT_URL}/webhooks/site-lead` + `x-
 
 [`Dockerfile`](Dockerfile) / [`render.yaml`](render.yaml) still work for a long-running Node process (long-poll or webhook). Prefer Vercel — do not pay Render Starter just for SMTP; use Resend instead.
 
+## Owner mail and support replies
+
+Owner-only commands (private chat, allowlisted owner):
+
+- `/mail <payment|booking|customs|physical> <order_id> [kiniks|gmail] [text]` drafts a letter to the order's customer; without text a template picker is shown.
+- `/mail to <address> [kiniks|gmail] <text>` drafts a letter to a third-party address (separate confirmation button).
+- `/support` shows the support inbox summary with a reply-draft button per waiting chat; `/reply <ref> <text>` drafts a manual reply.
+
+Every send is a two-step confirmation on the site (`mail.send`, `support.reply_chat`). The default mailbox is `kiniks`; the personal Gmail mailbox needs its own confirmation. Sending is refused unless `OWNER_MAIL_ENABLED=true`; drafts and the summary keep working. Mail goes out through a policy layer (one recipient, no CR/LF, denylist, no attachments, Postgres quota of `OWNER_MAIL_HOURLY_LIMIT` per hour and `OWNER_MAIL_DAILY_LIMIT` per day). Draft tables `owner_mail_drafts` and `owner_reply_drafts` are created by `ensureSchema()`.
+
 ## Ops alerts (site → Telegram owner)
 
 The website posts structured ops alerts here; the agent forwards them to `OWNER_TELEGRAM_CHAT_ID` (same bot as booking leads). Auth: header `x-webhook-secret` = `WEBHOOK_SECRET` (query `?secret=` is rejected).

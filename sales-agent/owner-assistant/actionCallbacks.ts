@@ -151,7 +151,7 @@ function stripStatusFooter(text: string): string {
     .trim();
 }
 
-async function safeAnswerCallback(
+export async function safeAnswerCallback(
   ctx: Context,
   opts?: { text?: string; show_alert?: boolean }
 ): Promise<void> {
@@ -162,9 +162,9 @@ async function safeAnswerCallback(
   }
 }
 
-const EMPTY_KEYBOARD: InlineKeyboardMarkup = { inline_keyboard: [] };
+export const EMPTY_KEYBOARD: InlineKeyboardMarkup = { inline_keyboard: [] };
 
-async function safeEditCard(
+export async function safeEditCard(
   ctx: Context,
   text: string,
   replyMarkup?: InlineKeyboard | InlineKeyboardMarkup

@@ -94,6 +94,50 @@ export async function ensureSchema(): Promise<void> {
           window_start TIMESTAMPTZ NOT NULL
         )
       `;
+      await q`
+        CREATE TABLE IF NOT EXISTS owner_mail_drafts (
+          id TEXT PRIMARY KEY,
+          owner_id TEXT NOT NULL,
+          mailbox TEXT NOT NULL,
+          to_addr TEXT NOT NULL,
+          recipient_kind TEXT NOT NULL,
+          order_kind TEXT,
+          order_id TEXT,
+          subject TEXT NOT NULL,
+          body TEXT NOT NULL,
+          content_hash TEXT NOT NULL,
+          external_ack BOOLEAN NOT NULL DEFAULT FALSE,
+          default_ack BOOLEAN NOT NULL DEFAULT FALSE,
+          status TEXT NOT NULL,
+          error_code TEXT,
+          provider_message_id TEXT,
+          created_at TIMESTAMPTZ NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL,
+          expires_at TIMESTAMPTZ NOT NULL
+        )
+      `;
+      await q`
+        CREATE INDEX IF NOT EXISTS idx_owner_mail_drafts_owner_created
+          ON owner_mail_drafts(owner_id, created_at DESC)
+      `;
+      await q`
+        CREATE TABLE IF NOT EXISTS owner_reply_drafts (
+          id TEXT PRIMARY KEY,
+          owner_id TEXT NOT NULL,
+          thread_id TEXT NOT NULL,
+          body TEXT NOT NULL,
+          content_hash TEXT NOT NULL,
+          source TEXT NOT NULL,
+          status TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL,
+          expires_at TIMESTAMPTZ NOT NULL
+        )
+      `;
+      await q`
+        CREATE INDEX IF NOT EXISTS idx_owner_reply_drafts_owner_created
+          ON owner_reply_drafts(owner_id, created_at DESC)
+      `;
     })().catch((err) => {
       schemaReady = null;
       throw err;

@@ -47,6 +47,8 @@ export type DigestRunDeps = {
   getMeta: (key: string) => Promise<string>;
   setMeta: (key: string, value: string) => Promise<void>;
   fetchDigest: (id: string, period: "daily" | "weekly") => Promise<OwnerDigest>;
+  /** Optional support inbox line appended to the daily digest; failures never block the digest. */
+  fetchSupportLine?: (id: string) => Promise<string>;
   send: (text: string) => Promise<"sent" | "failed">;
 };
 
@@ -66,7 +68,15 @@ export async function runDigestCron(
   });
   const done = { daily: false, weekly: false };
   if (plan.daily) {
-    const text = formatDigest(await deps.fetchDigest(deps.ownerTelegramId, "daily"));
+    let text = formatDigest(await deps.fetchDigest(deps.ownerTelegramId, "daily"));
+    if (deps.fetchSupportLine) {
+      try {
+        const line = await deps.fetchSupportLine(deps.ownerTelegramId);
+        if (line) text = `${text}\n\n${line}`;
+      } catch {
+        /* support block is optional */
+      }
+    }
     if ((await deps.send(text)) === "sent") {
       await deps.setMeta(DIGEST_META_DAILY, plan.date);
       done.daily = true;
