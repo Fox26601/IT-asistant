@@ -1,4 +1,4 @@
-import { Bot, Context, InlineKeyboard, webhookCallback } from "grammy";
+import { Bot, Context, webhookCallback } from "grammy";
 import type { Hono } from "hono";
 import {
   config,
@@ -27,7 +27,6 @@ import {
 import { authorizeTelegramSecretToken } from "../shared/security/webhookAuth.js";
 import { redactSecrets } from "../shared/security/redact.js";
 import { isOwnerPrivateContext } from "../owner-assistant/ownerAuth.js";
-import { shortRef } from "../owner-assistant/textSafety.js";
 import {
   DIALOGUE_DISABLED_MEDIA_NOTICE,
   defaultOwnerDialogueDeps,
@@ -37,6 +36,7 @@ import {
 import {
   fetchDigest,
   fetchHealth,
+  fetchOrderDetail,
   fetchOrders,
   fetchOwnerDispute,
   fetchStuck,
@@ -45,20 +45,34 @@ import {
   type OwnerDigest,
   type OwnerDisputeStatus,
   type OwnerHealth,
+  type OwnerOrderDetail,
   type OwnerOrderItem,
   type OwnerStuckReport,
 } from "../owner-assistant/ownerApi.js";
+import { extractActionButtons } from "../owner-assistant/eventFormat.js";
 import {
-  formatDigest,
-  formatDisputeStatus,
-  formatHealth,
-  formatOrders,
-  formatStuck,
-} from "../owner-assistant/digestFormat.js";
+  buildDigestView,
+  buildDisputeView,
+  buildOrdersView,
+  buildOwnerHomeView,
+  buildPendingView,
+  buildStatusView,
+  buildStuckView,
+  type OrderKindFilter,
+} from "../owner-assistant/cardsView.js";
 import {
-  buildActionInlineKeyboard,
-  extractActionButtons,
-} from "../owner-assistant/eventFormat.js";
+  defaultOwnerCardsDeps,
+  handleOwnerCardCallback,
+  loadOrdersForFilter,
+  loadPendingItems,
+  replyHtmlCard,
+  type OwnerCardsDeps,
+} from "../owner-assistant/cardsCallbacks.js";
+import {
+  defaultInlineSearchDeps,
+  handleOwnerInlineQuery,
+  type InlineSearchDeps,
+} from "../owner-assistant/inlineSearch.js";
 import {
   defaultOwnerWriteDeps,
   handleOwnerCallbackQuery,
@@ -78,7 +92,6 @@ import {
   defaultOwnerMailDeps,
   handleMailCallback,
   handleMailCommand,
-  orderMailButtonData,
   type OwnerMailDeps,
 } from "../owner-assistant/mailFlow.js";
 import {
@@ -92,6 +105,7 @@ import {
 /** Read-only data sources behind the owner commands; replaced in tests. */
 export type OwnerReads = {
   orders(id: string, q: { kind?: string; status?: string; limit?: number }): Promise<OwnerOrderItem[]>;
+  orderDetail?(id: string, kind: string, orderId: string): Promise<OwnerOrderDetail>;
   stuck(id: string, limit: number): Promise<OwnerStuckReport>;
   digest(id: string, period: "daily" | "weekly"): Promise<OwnerDigest>;
   health(id: string): Promise<OwnerHealth>;
@@ -101,6 +115,7 @@ export type OwnerReads = {
 
 const defaultOwnerReads: OwnerReads = {
   orders: (id, q) => fetchOrders(id, q),
+  orderDetail: (id, kind, orderId) => fetchOrderDetail(id, kind, orderId),
   stuck: (id, limit) => fetchStuck(id, limit),
   digest: (id, period) => fetchDigest(id, period),
   health: (id) => fetchHealth(id),
@@ -124,6 +139,8 @@ export type ClientBotDeps = {
   ownerModeration?: OwnerModerationDeps;
   ownerSupport?: OwnerSupportDeps;
   ownerDialogue?: OwnerDialogueDeps;
+  ownerCards?: Partial<OwnerCardsDeps>;
+  inlineSearch?: InlineSearchDeps;
   ownerMode?: OwnerModeStore;
   /** Runs one buyer turn for an incoming message. */
   clientTurn?: (ctx: Context, text: string) => Promise<void>;
@@ -146,6 +163,36 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
   const ownerMode = deps.ownerMode ?? metaOwnerModeStore;
   const clientTurn = deps.clientTurn ?? processText;
 
+  const baseCards = defaultOwnerCardsDeps();
+  const cards: OwnerCardsDeps = {
+    ...baseCards,
+    assistantEnabled: writes.assistantEnabled,
+    orders: (id, q) => reads.orders(id, q),
+    orderDetail: (id, kind, orderId) =>
+      reads.orderDetail ? reads.orderDetail(id, kind, orderId) : baseCards.orderDetail(id, kind, orderId),
+    stuck: (id, limit) => reads.stuck(id, limit),
+    digest: (id, period) => reads.digest(id, period),
+    health: (id) => reads.health(id),
+    siteReady: () => reads.siteReady(),
+    intake: (id) => writes.intake(id),
+    queue: (id, limit) => moderation.queue(id, limit),
+    creators: (id, state, limit) => moderation.creators(id, state, limit),
+    supportSummary: (id) => support.summary(id),
+    supportThread: (id, threadId) => support.thread(id, threadId),
+    dispute: (id, disputeId) =>
+      reads.dispute ? reads.dispute(id, disputeId) : baseCards.dispute(id, disputeId),
+    ...deps.ownerCards,
+  };
+
+  const inlineSearch: InlineSearchDeps = deps.inlineSearch ?? {
+    assistantEnabled: writes.assistantEnabled,
+    orders: (id, q) => reads.orders(id, q),
+    stuck: (id, limit) => reads.stuck(id, limit),
+    dispute: (id, disputeId) =>
+      reads.dispute ? reads.dispute(id, disputeId) : defaultInlineSearchDeps().dispute(id, disputeId),
+    checkRateLimit: baseCards.checkRateLimit,
+  };
+
   const isOwnerSender = (ctx: Context): boolean => {
     const fromId = ctx.from?.id;
     if (!fromId || ctx.from?.is_bot) return false;
@@ -165,20 +212,6 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
         await ctx.reply(ownerApiErrorText(err));
       }
     };
-
-  /** One "write to customer" button per listed order (skipped when the id does not fit callback_data). */
-  const mailButtons = (items: OwnerOrderItem[]): InlineKeyboard | undefined => {
-    if (!writes.assistantEnabled) return undefined;
-    const kb = new InlineKeyboard();
-    let any = false;
-    for (const it of items.slice(0, 10)) {
-      const data = orderMailButtonData(it.kind, it.id);
-      if (!data) continue;
-      kb.text(`✉️ …${shortRef(it.ref || it.id)}`, data).row();
-      any = true;
-    }
-    return any ? kb : undefined;
-  };
 
   /** True when the message was handled for the owner (notice or dialogue) and the buyer dialogue must not run. */
   const ownerHandled = async (ctx: Context, text?: string): Promise<boolean> => {
@@ -292,27 +325,9 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
       } catch {
         registered = false;
       }
-      await ctx.reply(
-        [
-          "Owner mode.",
-          registered
-            ? "Notifies are delivered to this chat."
-            : "This chat is not registered for notifies yet — send /owner.",
-          "/owner — register this chat for notifies",
-          "/orders [payment|booking|customs|physical] — latest orders",
-          "/pending — orders waiting for action",
-          "/stuck — overdue bookings and customs",
-          "/digest [weekly] — summary now",
-          "/pause — pause or resume bookings and customs intake",
-          "/mail — draft an e-mail to an order's customer (confirm by button)",
-          "/support — support inbox summary and reply drafts",
-          "/dispute <id> — dispute status, evidence and auto-contest control",
-          "/moderation — pending content reports (dismiss, resolve, takedown by button)",
-          "/creators [active] — creators awaiting activation (approve needs KYC)",
-          "/takedown <report id> <reason> — hide reported content (confirm by button)",
-          "/status — system status",
-          "/client — try the client flow",
-        ].join("\n")
+      await replyHtmlCard(
+        ctx,
+        buildOwnerHomeView({ registered, publicBaseUrl: cards.publicBaseUrl })
       );
       return;
     }
@@ -320,42 +335,59 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
   });
 
   bot.command("orders", ownerCommand(async (ctx, ownerId) => {
-    const arg = ctx.match?.toString().trim().toLowerCase() || "payment";
-    if (!["payment", "booking", "customs", "physical"].includes(arg)) {
-      await ctx.reply("Использование: /orders [payment|booking|customs|physical]");
+    const raw = ctx.match?.toString().trim().toLowerCase() || "all";
+    if (!["all", "payment", "booking", "customs", "physical"].includes(raw)) {
+      await ctx.reply("Использование: /orders [all|payment|booking|customs|physical]");
       return;
     }
-    const items = await reads.orders(ownerId, { kind: arg, limit: 10 });
-    await ctx.reply(formatOrders(`Последние: ${arg}`, items), {
-      reply_markup: mailButtons(items),
-    });
+    const kind = raw as OrderKindFilter;
+    const items = await loadOrdersForFilter(ownerId, kind, "all", reads.orders);
+    await replyHtmlCard(
+      ctx,
+      buildOrdersView({
+        kind,
+        status: "all",
+        page: 0,
+        items,
+        publicBaseUrl: cards.publicBaseUrl,
+      })
+    );
   }));
 
   bot.command("pending", ownerCommand(async (ctx, ownerId) => {
-    const kinds = ["booking", "customs", "physical"];
-    const lists = await Promise.all(
-      kinds.map((kind) => reads.orders(ownerId, { kind, status: "open", limit: 10 }))
-    );
-    const total = lists.reduce((n, l) => n + l.length, 0);
-    if (!total) {
-      await ctx.reply("Ждущих действий заказов нет.");
-      return;
-    }
-    await ctx.reply(
-      lists
-        .map((items, i) => (items.length ? formatOrders(`Ждут действия: ${kinds[i]}`, items) : ""))
-        .filter(Boolean)
-        .join("\n\n")
+    const items = await loadPendingItems(ownerId, reads.orders);
+    await replyHtmlCard(
+      ctx,
+      buildPendingView({
+        items,
+        page: 0,
+        publicBaseUrl: cards.publicBaseUrl,
+      })
     );
   }));
 
   bot.command("stuck", ownerCommand(async (ctx, ownerId) => {
-    await ctx.reply(formatStuck(await reads.stuck(ownerId, 20)));
+    const report = await reads.stuck(ownerId, 30);
+    await replyHtmlCard(
+      ctx,
+      buildStuckView({
+        report,
+        page: 0,
+        publicBaseUrl: cards.publicBaseUrl,
+      })
+    );
   }));
 
   bot.command("digest", ownerCommand(async (ctx, ownerId) => {
     const weekly = ctx.match?.toString().trim().toLowerCase() === "weekly";
-    await ctx.reply(formatDigest(await reads.digest(ownerId, weekly ? "weekly" : "daily")));
+    const digest = await reads.digest(ownerId, weekly ? "weekly" : "daily");
+    await replyHtmlCard(
+      ctx,
+      buildDigestView({
+        digest,
+        publicBaseUrl: cards.publicBaseUrl,
+      })
+    );
   }));
 
   bot.command("pause", ownerCommand(async (ctx, ownerId) => {
@@ -409,14 +441,23 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
         });
       }
     }
-    const keyboard = buildActionInlineKeyboard(buttons);
-    await ctx.reply(
-      formatDisputeStatus(d),
-      keyboard ? { reply_markup: keyboard } : undefined
+    await replyHtmlCard(
+      ctx,
+      buildDisputeView({
+        dispute: d,
+        assistantEnabled: writes.assistantEnabled,
+        stopButtons: buttons,
+        publicBaseUrl: cards.publicBaseUrl,
+      })
     );
   }));
 
+  bot.on("inline_query", async (ctx) => {
+    await handleOwnerInlineQuery(ctx, ownerAllowlist, inlineSearch);
+  });
+
   bot.on("callback_query:data", async (ctx) => {
+    if (await handleOwnerCardCallback(ctx, ownerAllowlist, cards)) return;
     if (await handleModerationCallback(ctx, ownerAllowlist, moderation)) return;
     if (await handleMailCallback(ctx, ownerAllowlist, mail)) return;
     if (await handleSupportCallback(ctx, ownerAllowlist, support)) return;
@@ -430,7 +471,14 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
           reads.health(ownerId),
           reads.siteReady(),
         ]);
-        await c.reply(formatHealth(health, ready));
+        await replyHtmlCard(
+          c,
+          buildStatusView({
+            health,
+            siteReady: ready,
+            publicBaseUrl: cards.publicBaseUrl,
+          })
+        );
       })(ctx);
       return;
     }
@@ -540,10 +588,11 @@ export async function registerTelegramWebhook(
   } catch {
     /* still setWebhook */
   }
-  // Always setWebhook so secret_token stays applied after deploys.
+  // Always setWebhook so secret_token and allowed_updates stay applied after deploys.
   await bot.api.setWebhook(url, {
     drop_pending_updates: Boolean(opts.dropPending),
     secret_token: config.telegramWebhookSecret,
+    allowed_updates: ["message", "callback_query", "inline_query"],
   });
   console.log(
     `[telegram] webhook ${changed ? "set" : "refreshed"} → ${safeWebhookLogUrl()}`

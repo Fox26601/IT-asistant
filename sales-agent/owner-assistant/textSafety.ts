@@ -56,3 +56,36 @@ export function safeIso(value: unknown): string {
   const text = typeof value === "string" ? value.trim() : "";
   return /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/.test(text) ? text : "";
 }
+
+export function escapeHtml(value: unknown): string {
+  const raw = value === null || value === undefined ? "" : typeof value === "string" ? value : String(value);
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function htmlSafe(value: unknown, max = 80): string {
+  return escapeHtml(safeText(value, max));
+}
+
+export function htmlCode(value: unknown, max = 80): string {
+  const s = htmlSafe(value, max);
+  return s ? `<code>${s}</code>` : "";
+}
+
+export function htmlSpoiler(value: unknown, max = 80): string {
+  const s = htmlSafe(value, max);
+  return s ? `<tg-spoiler>${s}</tg-spoiler>` : "";
+}
+
+export function htmlQuote(rawHtmlLines: string, expandable = false): string {
+  if (!rawHtmlLines) return "";
+  return expandable
+    ? `<blockquote expandable>${rawHtmlLines}</blockquote>`
+    : `<blockquote>${rawHtmlLines}</blockquote>`;
+}
+
+export const LINK_PREVIEW_OFF = { is_disabled: true } as const;
+

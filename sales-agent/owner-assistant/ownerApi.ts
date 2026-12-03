@@ -41,6 +41,23 @@ export type OwnerOrderItem = {
   updated_at: string;
 };
 
+export type OwnerOrderDispute = {
+  id: string;
+  processor: string;
+  kind: string;
+  status: string;
+  reason: string;
+  amount_minor: number;
+  currency: string;
+  response_due_at?: string;
+  opened_at: string;
+};
+
+export type OwnerOrderDetail = OwnerOrderItem & {
+  facts: Record<string, unknown>;
+  disputes?: OwnerOrderDispute[];
+};
+
 export type OwnerStuckItem = {
   kind: string;
   id: string;
@@ -326,6 +343,22 @@ export async function fetchOrders(
     deps
   );
   return Array.isArray(body.items) ? body.items : [];
+}
+
+export async function fetchOrderDetail(
+  telegramId: string,
+  kind: string,
+  id: string,
+  deps?: OwnerApiDeps
+): Promise<OwnerOrderDetail> {
+  const body = await ownerApiGet<{ order?: OwnerOrderDetail }>(
+    `/api/owner/orders/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`,
+    telegramId,
+    {},
+    deps
+  );
+  if (!body.order) throw new OwnerApiError("not_found", 404);
+  return body.order;
 }
 
 export async function fetchDigest(

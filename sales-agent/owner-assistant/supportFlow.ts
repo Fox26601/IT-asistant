@@ -3,6 +3,8 @@ import { config } from "../config/env.js";
 import { refusalTextRu } from "../mail/ownerMailGovernance.js";
 import { redactSecrets } from "../shared/security/redact.js";
 import { EMPTY_KEYBOARD, safeAnswerCallback, safeEditCard } from "./actionCallbacks.js";
+import { buildSupportView } from "./cardsView.js";
+import { replyHtmlCard } from "./cardsCallbacks.js";
 import { createMailDraft, renderDraftCard, type OwnerMailDeps } from "./mailFlow.js";
 import {
   OwnerApiError,
@@ -70,12 +72,14 @@ const EMAIL_SUBJECT = "Re: your message to Symbolic Pleasures";
 
 export async function handleSupportCommand(ctx: Context, ownerId: string, deps: OwnerSupportDeps): Promise<void> {
   const summary = await deps.summary(ownerId);
-  const kb = new InlineKeyboard();
-  for (const t of summary.threads.slice(0, 5)) {
-    if (!UUID_RE.test(t.thread_id)) continue;
-    kb.text(`✍️ Ответ #${shortRef(t.thread_id, 8)}`, `os:d:${t.thread_id}`).row();
-  }
-  await ctx.reply(formatSupportSummary(summary), { reply_markup: kb });
+  await replyHtmlCard(
+    ctx,
+    buildSupportView({
+      summary,
+      page: 0,
+      publicBaseUrl: config.publicBaseUrl,
+    })
+  );
 }
 
 export function formatReplyCard(d: ReplyDraft, customer: string, mailEnabled: boolean): { text: string; keyboard: InlineKeyboard } {
@@ -90,7 +94,7 @@ export function formatReplyCard(d: ReplyDraft, customer: string, mailEnabled: bo
   ];
   if (!mailEnabled) lines.push("ℹ️ Отправка выключена (OWNER_MAIL_ENABLED=false): черновик можно посмотреть, но не отправить.");
   const kb = new InlineKeyboard()
-    .text("💬 Отправить в чат", `os:c:${d.id}`)
+    .text({ text: "💬 Отправить в чат", style: "primary" }, `os:c:${d.id}`)
     .row()
     .text("✉️ По email (kiniks)", `os:e:${d.id}`)
     .row();

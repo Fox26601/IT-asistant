@@ -10,6 +10,8 @@ import {
   mountTelegramWebhook,
   registerTelegramWebhook,
 } from "../../messaging/telegram.js";
+import { applyOwnerBotProfile } from "../../messaging/botProfile.js";
+import { parseOwnerUserIds } from "../../config/env.js";
 import { createWebApp } from "./webApp.js";
 import { pollEscalationsOnce } from "../../sales-manager/escalationPoller.js";
 import {
@@ -151,6 +153,11 @@ export function createServerApp(): Hono {
     }
     try {
       const result = await registerTelegramWebhook(bot);
+      const profile = await applyOwnerBotProfile(bot, {
+        publicBaseUrl: config.publicBaseUrl,
+        ownerUserIds: parseOwnerUserIds(config.ownerUserIds.join(","), config.ownerUserId),
+        enableInlineSettings: true,
+      });
       const me = await bot.api.getMe();
       const info = await bot.api.getWebhookInfo();
       return c.json({
@@ -160,6 +167,7 @@ export function createServerApp(): Hono {
         publicBaseUrl: config.publicBaseUrl,
         webhookUrl: `${config.publicBaseUrl}/telegram/webhook/…`,
         changed: result.changed,
+        botProfile: profile,
         telegramReportsUrl: info.url
           ? `${config.publicBaseUrl}/telegram/webhook/…`
           : null,

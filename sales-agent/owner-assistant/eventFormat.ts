@@ -1,5 +1,6 @@
 import { InlineKeyboard } from "grammy";
 import type { ActionButton } from "./ownerApi.js";
+export type { ActionButton };
 import { formatMoney, safeIso, safeText, shortRef } from "./textSafety.js";
 
 export type OwnerEvent = {
@@ -307,6 +308,31 @@ export function extractActionButtons(raw: unknown): ActionButton[] {
   return out;
 }
 
+export function actionButtonStyle(action: string): "success" | "danger" | "primary" | undefined {
+  const a = action.trim().toLowerCase();
+  if (!a) return undefined;
+  if (
+    a.includes("cancel") ||
+    a.includes("stop") ||
+    a.includes("disable") ||
+    a.includes("takedown") ||
+    a.includes("dismiss")
+  ) {
+    return "danger";
+  }
+  if (
+    a.includes("confirm") ||
+    a.includes("accept") ||
+    a.includes("fulfill") ||
+    a.includes("approve") ||
+    a.includes("resolve") ||
+    a.includes("shipped")
+  ) {
+    return "success";
+  }
+  return "primary";
+}
+
 /** Builds a grammY inline keyboard from site action buttons (2 buttons per row). */
 export function buildActionInlineKeyboard(
   actions: readonly ActionButton[]
@@ -314,7 +340,8 @@ export function buildActionInlineKeyboard(
   if (!actions.length) return undefined;
   const kb = new InlineKeyboard();
   actions.forEach((btn, idx) => {
-    kb.text(btn.label, btn.token);
+    const style = actionButtonStyle(btn.action);
+    kb.text(style ? { text: btn.label, style } : btn.label, btn.token);
     if (idx % 2 === 1 && idx < actions.length - 1) kb.row();
   });
   return kb;

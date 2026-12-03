@@ -22,6 +22,7 @@ import {
   renderDisputeEvidence,
   type DisputeRendererDeps,
 } from "../../owner-assistant/disputeRenderer.js";
+import { mountMiniAppRoutes } from "../../owner-assistant/miniAppRoutes.js";
 import { pgEventStore } from "../../owner-assistant/stores.js";
 import {
   sendCorpMail,
@@ -165,6 +166,7 @@ function rateLimited(
 export function createWebApp(deps: { renderEvidence?: DisputeRendererDeps } = {}) {
   const app = new Hono();
   app.use("*", createCorsMiddleware());
+  mountMiniAppRoutes(app);
 
   app.get("/health", (c) => c.json({ ok: true }));
 

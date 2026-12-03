@@ -287,16 +287,17 @@ test("moderation and creators commands ignore non-owners, groups and bots with z
   assert.deepEqual(h.apiCalls, []);
 });
 
-test("/moderation renders sanitized cards with site buttons plus takedown only where allowed", async () => {
+test("/moderation renders sanitized paginated card with site buttons plus takedown only where allowed", async () => {
   const h = harness();
   await h.cmd(OWNER_ID, "/moderation");
   assert.deepEqual(h.calls, [`queue:${OWNER_ID}:10`]);
   const msgs = sends(h);
-  assert.equal(msgs.length, 3);
-  assert.ok(msgs[0].payload.text.includes("Жалобы в очереди: 2"));
+  assert.equal(msgs.length, 1);
 
-  const first = msgs[1].payload;
-  assert.ok(first.text.includes("Причина: spam"));
+  const first = msgs[0].payload;
+  assert.ok(first.text.includes("Жалобы в очереди: 2"));
+  assert.ok(first.text.includes("(1/2)"));
+  assert.ok(first.text.includes("Причина:</b> spam"));
   assert.ok(first.text.includes("v***@example.com"), "reporter-supplied email is masked");
   assert.ok(!first.text.includes("victim@example.com"));
   assert.ok(!first.text.includes("\u0007"));
@@ -305,10 +306,15 @@ test("/moderation renders sanitized cards with site buttons plus takedown only w
   assert.equal(rows[0][0].callback_data, "oa:resolve_tok_000000000001");
   assert.equal(rows[0][1].callback_data, "oa:dismiss_tok_000000000001");
   assert.equal(rows[1][0].callback_data, `omt:${REPORT_ID}`);
-  for (const row of rows) for (const b of row) assert.ok(Buffer.byteLength(b.callback_data) <= 64);
+  assert.equal(rows[1][0].style, "danger");
+  for (const row of rows) for (const b of row) if (b.callback_data) assert.ok(Buffer.byteLength(b.callback_data) <= 64);
 
-  const second = msgs[2].payload.reply_markup.inline_keyboard;
-  assert.equal(second.length, 1, "no takedown button without content");
+  h.apiCalls.length = 0;
+  await h.cb(OWNER_ID, "ov:m:1");
+  const edit = h.apiCalls.find((c) => c.method === "editMessageText");
+  assert.ok(edit?.payload.text.includes("(2/2)"));
+  const secondRows = edit?.payload.reply_markup.inline_keyboard;
+  assert.ok(!secondRows.flat().some((b: any) => String(b.callback_data || "").startsWith("omt:")), "no takedown button without content");
 });
 
 test("/moderation without write access shows view-only cards and empty queue message", async () => {
@@ -316,12 +322,14 @@ test("/moderation without write access shows view-only cards and empty queue mes
   await viewOnly.cmd(OWNER_ID, "/moderation");
   const msgs = sends(viewOnly);
   assert.ok(msgs[0].payload.text.includes("OWNER_WRITE_ENABLED=false"));
-  assert.equal(msgs[1].payload.reply_markup, undefined);
+  const viewOnlyCbs = msgs[0].payload.reply_markup.inline_keyboard.flat().map((b: any) => b.callback_data).filter(Boolean);
+  assert.ok(!viewOnlyCbs.some((d: string) => d.startsWith("oa:") || d.startsWith("omt:")));
 
   const off = harness({ assistantEnabled: false });
   await off.cmd(OWNER_ID, "/moderation");
   assert.ok(sends(off)[0].payload.text.includes("OWNER_ASSISTANT_ENABLED=false"));
-  assert.equal(sends(off)[1].payload.reply_markup, undefined);
+  const offCbs = sends(off)[0].payload.reply_markup.inline_keyboard.flat().map((b: any) => b.callback_data).filter(Boolean);
+  assert.ok(!offCbs.some((d: string) => d.startsWith("oa:") || d.startsWith("omt:")));
 
   const empty = harness({ queue: { pending: 0, items: [], actions_enabled: true } });
   await empty.cmd(OWNER_ID, "/moderation");
@@ -435,27 +443,33 @@ test("/takedown command needs id and reason, then goes through the same 2-step",
   assert.equal(confirm.reply_markup.inline_keyboard[0][0].callback_data, "oa2:oa:takedown_confirm_tok_0001");
 });
 
-test("/creators lists pending creators; approve is blocked without KYC and offered with it", async () => {
+test("/creators lists pending creators in a paginated card; approve is blocked without KYC and offered with it", async () => {
   const h = harness();
   await h.cmd(OWNER_ID, "/creators");
   assert.deepEqual(h.calls, [`creators:${OWNER_ID}:pending:10`]);
   const msgs = sends(h);
-  assert.equal(msgs.length, 3);
-  const bob = msgs[1].payload;
+  assert.equal(msgs.length, 1);
+  const bob = msgs[0].payload;
+  assert.ok(bob.text.includes("(1/2)"));
   assert.ok(bob.text.includes("KYC: ❌"));
   assert.ok(bob.text.includes("Активация недоступна: нет отметки KYC"));
   assert.ok(bob.text.includes("https://site.example.com/admin?tab=creators"));
-  assert.equal(bob.reply_markup, undefined);
-  const carol = msgs[2].payload;
-  assert.ok(carol.text.includes("KYC: ✅"));
-  assert.equal(carol.reply_markup.inline_keyboard[0][0].callback_data, "oa:approve_tok_0000000001");
+  const bobCbs = bob.reply_markup.inline_keyboard.flat().map((b: any) => b.callback_data).filter(Boolean);
+  assert.ok(!bobCbs.some((d: string) => d.startsWith("oa:")));
+
+  h.apiCalls.length = 0;
+  await h.cb(OWNER_ID, "ov:c:p:1");
+  const edit = h.apiCalls.find((c) => c.method === "editMessageText");
+  assert.ok(edit?.payload.text.includes("(2/2)"));
+  assert.ok(edit?.payload.text.includes("KYC: ✅"));
+  assert.ok(edit?.payload.reply_markup.inline_keyboard.flat().some((b: any) => b.callback_data === "oa:approve_tok_0000000001"));
 });
 
 test("/creators active shows disable buttons and rejects unknown arguments", async () => {
   const h = harness();
   await h.cmd(OWNER_ID, "/creators active");
   assert.deepEqual(h.calls, [`creators:${OWNER_ID}:enabled:10`]);
-  assert.equal(sends(h)[1].payload.reply_markup.inline_keyboard[0][0].callback_data, "oa:disable_tok_00000000001");
+  assert.ok(sends(h)[0].payload.reply_markup.inline_keyboard.flat().some((b: any) => b.callback_data === "oa:disable_tok_00000000001"));
 
   const bad = harness();
   await bad.cmd(OWNER_ID, "/creators everything");

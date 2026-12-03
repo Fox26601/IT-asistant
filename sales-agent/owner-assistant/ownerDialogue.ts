@@ -227,6 +227,44 @@ function clip(text: string): string {
   return text.length > CARD_MAX_CHARS ? `${text.slice(0, CARD_MAX_CHARS - 1)}…` : text;
 }
 
+async function trySetReaction(ctx: Context, emoji: "👀" | "👍"): Promise<void> {
+  const chatId = ctx.chat?.id;
+  const msgId = ctx.message?.message_id;
+  const api = ctx.api as unknown as {
+    setMessageReaction?: (
+      chatId: number,
+      messageId: number,
+      reaction: Array<{ type: "emoji"; emoji: string }>
+    ) => Promise<unknown>;
+  };
+  if (!chatId || !msgId || typeof api?.setMessageReaction !== "function") return;
+  try {
+    await api.setMessageReaction(chatId, msgId, [{ type: "emoji", emoji }]);
+  } catch {
+    /* cosmetic */
+  }
+}
+
+async function trySendMessageDraft(ctx: Context, draftId: number, text: string): Promise<void> {
+  const chatId = ctx.chat?.id;
+  const api = ctx.api as unknown as {
+    sendMessageDraft?: (chatId: number, draftId: number, text: string) => Promise<unknown>;
+    raw?: {
+      sendMessageDraft?: (args: { chat_id: number; draft_id: number; text: string }) => Promise<unknown>;
+    };
+  };
+  if (!chatId || !text) return;
+  try {
+    if (typeof api.sendMessageDraft === "function") {
+      await api.sendMessageDraft(chatId, draftId, text);
+    } else if (typeof api.raw?.sendMessageDraft === "function") {
+      await api.raw.sendMessageDraft({ chat_id: chatId, draft_id: draftId, text });
+    }
+  } catch {
+    /* Bot API draft streaming is best-effort */
+  }
+}
+
 /** Entry point for owner free text: owner + private chat only, everyone else is ignored without any call. */
 export async function handleOwnerDialogue(ctx: Context, text: string, deps: OwnerDialogueDeps): Promise<void> {
   if (!deps.enabled || !isOwnerPrivateContext(ctx, deps.ownerAllowlist)) return;
@@ -238,11 +276,14 @@ export async function handleOwnerDialogue(ctx: Context, text: string, deps: Owne
     await ctx.reply(DIALOGUE_RATE_LIMIT_TEXT);
     return;
   }
+  const draftId = Math.max(1, (ctx.message?.message_id ?? Math.floor(Date.now() / 1000)) & 0x7fffffff);
   try {
     await ctx.api.sendChatAction(ctx.chat!.id, "typing");
   } catch {
     /* cosmetic */
   }
+  await trySetReaction(ctx, "👀");
+  await trySendMessageDraft(ctx, draftId, "Собираю данные…");
 
   let outcome: DialogueOutcome;
   try {
@@ -257,8 +298,10 @@ export async function handleOwnerDialogue(ctx: Context, text: string, deps: Owne
     await ctx.reply(clip(card.text), card.keyboard ? { reply_markup: card.keyboard } : undefined);
   }
   if (outcome.comment) {
+    await trySendMessageDraft(ctx, draftId, outcome.comment);
     await ctx.reply(outcome.comment);
   } else if (!outcome.cards.length) {
     await ctx.reply(DIALOGUE_FALLBACK_TEXT);
   }
+  await trySetReaction(ctx, "👍");
 }

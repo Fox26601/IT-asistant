@@ -125,9 +125,9 @@ export function renderDraftCard(d: MailDraft, mailEnabled: boolean): { text: str
   }
 
   const kb = new InlineKeyboard();
-  if (acks.includes("external")) kb.text("⚠️ Подтверждаю сторонний адрес", `om:xa:${d.id}`).row();
-  if (acks.includes("default_mailbox")) kb.text("⚠️ Подтверждаю личный Gmail", `om:ga:${d.id}`).row();
-  if (!acks.length) kb.text("📨 Отправить", `om:s:${d.id}`).row();
+  if (acks.includes("external")) kb.text({ text: "⚠️ Подтверждаю сторонний адрес", style: "danger" }, `om:xa:${d.id}`).row();
+  if (acks.includes("default_mailbox")) kb.text({ text: "⚠️ Подтверждаю личный Gmail", style: "danger" }, `om:ga:${d.id}`).row();
+  if (!acks.length) kb.text({ text: "📨 Отправить", style: "primary" }, `om:s:${d.id}`).row();
   kb.text(d.mailbox === "kiniks" ? "Ящик: Gmail (личный)" : "Ящик: kiniks", `om:${d.mailbox === "kiniks" ? "g" : "k"}:${d.id}`);
   kb.text("Отмена", `om:c:${d.id}`);
   return { text: lines.join("\n"), keyboard: kb };

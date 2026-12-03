@@ -731,7 +731,7 @@ test("mail and support callbacks are blocked when OWNER_ASSISTANT_ENABLED=false"
 test("support: /support shows the summary and per-thread draft buttons within callback limits", async () => {
   const h = makeHarness({ mailEnabled: false });
   await h.cmd(OWNER_ID, "/support");
-  assert.ok(h.texts().some((t) => t.includes("Чаты, ждущие ответа: 1")));
+  assert.ok(h.texts().some((t) => /ждут ответа.*1/.test(t)));
   const btn = h.buttons().find((b) => b.startsWith("os:d:"))!;
   assert.ok(btn);
   assert.ok(Buffer.byteLength(btn, "utf8") <= 64);

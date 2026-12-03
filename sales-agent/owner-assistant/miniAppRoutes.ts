@@ -1,0 +1,400 @@
+import type { Context, Hono } from "hono";
+import { config, parseOwnerUserIds } from "../config/env.js";
+import { checkOwnerRateLimit } from "../shared/db/pg.js";
+import { clientKey, rateLimit } from "../shared/security/rateLimit.js";
+import { redactSecrets } from "../shared/security/redact.js";
+import { verifyTelegramInitData } from "./miniAppAuth.js";
+import { renderOwnerMiniAppHtml } from "./miniAppHtml.js";
+import {
+  OwnerApiError,
+  executeOwnerAction,
+  fetchDigest,
+  fetchHealth,
+  fetchModerationQueue,
+  fetchOrderDetail,
+  fetchOrders,
+  fetchOwnerDispute,
+  fetchOwnerIntake,
+  fetchPendingCreators,
+  fetchStuck,
+  fetchSupportSummary,
+  fetchSupportThread,
+  issueOwnerAction,
+  ownerApiErrorText,
+  probeSiteReady,
+  stepOwnerAction,
+  type CreatorList,
+  type ExecuteActionResult,
+  type IntakePauseStatus,
+  type IssueActionInput,
+  type IssueActionResult,
+  type ModerationQueue,
+  type OwnerDigest,
+  type OwnerDisputeStatus,
+  type OwnerHealth,
+  type OwnerOrderDetail,
+  type OwnerOrderItem,
+  type OwnerStuckReport,
+  type StepActionResult,
+  type SupportSummary,
+  type SupportThreadDetail,
+} from "./ownerApi.js";
+
+const ALLOWED_MINIAPP_ACTIONS: ReadonlySet<string> = new Set([
+  "intake.set_pause",
+  "report.dismiss",
+  "report.resolve",
+  "report.takedown",
+  "creator.approve",
+  "creator.disable",
+  "dispute.stop_auto",
+  "support.reply_chat",
+]);
+
+export type MiniAppDeps = {
+  botToken: string;
+  ownerAllowlist: readonly string[];
+  assistantEnabled: boolean;
+  mailEnabled: boolean;
+  nowSec?: () => number;
+  checkOwnerLimit?: (ownerId: string) => Promise<boolean>;
+  digest(ownerId: string, period: "daily" | "weekly"): Promise<OwnerDigest>;
+  health(ownerId: string): Promise<OwnerHealth>;
+  siteReady(): Promise<boolean>;
+  intake(ownerId: string): Promise<IntakePauseStatus>;
+  orders(ownerId: string, q: { kind?: string; status?: string; limit?: number }): Promise<OwnerOrderItem[]>;
+  orderDetail(ownerId: string, kind: string, id: string): Promise<OwnerOrderDetail>;
+  stuck(ownerId: string, limit: number): Promise<OwnerStuckReport>;
+  moderation(ownerId: string, limit: number): Promise<ModerationQueue>;
+  creators(ownerId: string, state: "pending" | "enabled", limit: number): Promise<CreatorList>;
+  supportSummary(ownerId: string): Promise<SupportSummary>;
+  supportThread(ownerId: string, threadId: string): Promise<SupportThreadDetail>;
+  dispute(ownerId: string, id: string): Promise<OwnerDisputeStatus>;
+  issue(ownerId: string, input: IssueActionInput): Promise<IssueActionResult>;
+  step(ownerId: string, token: string, idemKey?: string): Promise<StepActionResult>;
+  execute(ownerId: string, token: string, idemKey?: string): Promise<ExecuteActionResult>;
+};
+
+export function defaultMiniAppDeps(): MiniAppDeps {
+  return {
+    botToken: config.telegramToken,
+    ownerAllowlist: parseOwnerUserIds(config.ownerUserIds.join(","), config.ownerUserId),
+    assistantEnabled: config.ownerAssistantEnabled,
+    mailEnabled: config.ownerMailEnabled,
+    checkOwnerLimit: config.databaseUrl
+      ? (ownerId) => checkOwnerRateLimit(`tg_webapp:${ownerId}`, 120, 60)
+      : undefined,
+    digest: (id, period) => fetchDigest(id, period),
+    health: (id) => fetchHealth(id),
+    siteReady: () => probeSiteReady(),
+    intake: (id) => fetchOwnerIntake(id),
+    orders: (id, q) => fetchOrders(id, q),
+    orderDetail: (id, kind, orderId) => fetchOrderDetail(id, kind, orderId),
+    stuck: (id, limit) => fetchStuck(id, limit),
+    moderation: (id, limit) => fetchModerationQueue(id, limit),
+    creators: (id, state, limit) => fetchPendingCreators(id, state, limit),
+    supportSummary: (id) => fetchSupportSummary(id),
+    supportThread: (id, threadId) => fetchSupportThread(id, threadId),
+    dispute: (id, disputeId) => fetchOwnerDispute(id, disputeId),
+    issue: (id, input) => issueOwnerAction(id, input),
+    step: (id, token, idem) => stepOwnerAction(id, token, idem),
+    execute: (id, token, idem) => executeOwnerAction(id, token, idem),
+  };
+}
+
+function mapApiError(c: Context, err: unknown) {
+  if (err instanceof OwnerApiError) {
+    const status =
+      err.kind === "not_found"
+        ? 404
+        : err.kind === "rate_limited"
+          ? 429
+          : err.kind === "auth"
+            ? 403
+            : err.kind === "write_disabled" || err.kind === "disabled" || err.kind === "not_configured"
+              ? 503
+              : err.kind === "bad_request"
+                ? 400
+                : err.kind === "kyc_required" ||
+                    err.kind === "state_conflict" ||
+                    err.kind === "already_consumed" ||
+                    err.kind === "already_submitted" ||
+                    err.kind === "invalid_transition"
+                  ? 409
+                  : 502;
+    return c.json({ ok: false, error: err.kind, message: ownerApiErrorText(err) }, status as 400);
+  }
+  console.warn("[miniApp]", redactSecrets(err));
+  return c.json({ ok: false, error: "upstream", message: ownerApiErrorText(err) }, 502);
+}
+
+export function mountMiniAppRoutes(app: Hono, overrides: Partial<MiniAppDeps> = {}): void {
+  const getDeps = (): MiniAppDeps => ({ ...defaultMiniAppDeps(), ...overrides });
+
+  app.get("/owner-app", (c) => {
+    c.header("Cache-Control", "no-store");
+    c.header(
+      "Content-Security-Policy",
+      "default-src 'self'; script-src 'unsafe-inline' https://telegram.org; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org"
+    );
+    return c.html(renderOwnerMiniAppHtml());
+  });
+
+  async function requireMiniAppOwner(c: Context) {
+    const rl = rateLimit(clientKey(c, "webapp-api"), { limit: 120, windowMs: 60_000 });
+    if (!rl.allowed) {
+      return { ok: false as const, res: c.json({ ok: false, error: "rate_limited" }, 429) };
+    }
+    const deps = getDeps();
+    const initData = c.req.header("x-telegram-init-data");
+    const verified = verifyTelegramInitData(initData, {
+      botToken: deps.botToken,
+      ownerAllowlist: deps.ownerAllowlist,
+      nowSec: deps.nowSec ? deps.nowSec() : undefined,
+    });
+    if (!verified.ok) {
+      return {
+        ok: false as const,
+        res: c.json({ ok: false, error: verified.error }, verified.status as 401),
+      };
+    }
+    if (deps.checkOwnerLimit) {
+      try {
+        if (!(await deps.checkOwnerLimit(verified.ownerId))) {
+          return { ok: false as const, res: c.json({ ok: false, error: "rate_limited" }, 429) };
+        }
+      } catch {
+        /* fail open on transient pg hiccup after HMAC auth */
+      }
+    }
+    return { ok: true as const, ownerId: verified.ownerId, user: verified.user, deps };
+  }
+
+  app.get("/webapp/api/bootstrap", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    try {
+      const [digest_daily, health, site_ready, intake, stuck, support] = await Promise.all([
+        auth.deps.digest(auth.ownerId, "daily"),
+        auth.deps.health(auth.ownerId),
+        auth.deps.siteReady(),
+        auth.deps.intake(auth.ownerId),
+        auth.deps.stuck(auth.ownerId, 20),
+        auth.deps.supportSummary(auth.ownerId),
+      ]);
+      return c.json({
+        ok: true,
+        owner: auth.user,
+        flags: {
+          assistant_enabled: auth.deps.assistantEnabled,
+          mail_enabled: auth.deps.mailEnabled,
+        },
+        digest_daily,
+        health,
+        site_ready,
+        intake,
+        stuck,
+        support,
+      });
+    } catch (err) {
+      return mapApiError(c, err);
+    }
+  });
+
+  app.get("/webapp/api/digest", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    const period = c.req.query("period") === "weekly" ? "weekly" : "daily";
+    try {
+      return c.json({ ok: true, digest: await auth.deps.digest(auth.ownerId, period) });
+    } catch (err) {
+      return mapApiError(c, err);
+    }
+  });
+
+  app.get("/webapp/api/orders", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    const kind = c.req.query("kind");
+    const status = c.req.query("status");
+    const limitRaw = Number(c.req.query("limit") ?? "30");
+    const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(50, Math.trunc(limitRaw))) : 30;
+    if (kind && !["payment", "booking", "customs", "physical"].includes(kind)) {
+      return c.json({ ok: false, error: "bad_request", message: "Некорректный тип заказа." }, 400);
+    }
+    if (status && !["open", "paid", "pending", "failed"].includes(status)) {
+      return c.json({ ok: false, error: "bad_request", message: "Некорректный статус заказа." }, 400);
+    }
+    try {
+      const items = await auth.deps.orders(auth.ownerId, {
+        ...(kind ? { kind } : {}),
+        ...(status ? { status } : {}),
+        limit,
+      });
+      return c.json({ ok: true, items });
+    } catch (err) {
+      return mapApiError(c, err);
+    }
+  });
+
+  app.get("/webapp/api/orders/:kind/:id", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    const kind = c.req.param("kind");
+    const id = c.req.param("id");
+    if (!["payment", "booking", "customs", "physical"].includes(kind) || !/^[A-Za-z0-9_-]{4,48}$/.test(id)) {
+      return c.json({ ok: false, error: "bad_request", message: "Некорректный заказ." }, 400);
+    }
+    try {
+      const order = await auth.deps.orderDetail(auth.ownerId, kind, id);
+      return c.json({ ok: true, order });
+    } catch (err) {
+      return mapApiError(c, err);
+    }
+  });
+
+  app.get("/webapp/api/stuck", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    try {
+      return c.json({ ok: true, stuck: await auth.deps.stuck(auth.ownerId, 30) });
+    } catch (err) {
+      return mapApiError(c, err);
+    }
+  });
+
+  app.get("/webapp/api/moderation", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    try {
+      return c.json({ ok: true, queue: await auth.deps.moderation(auth.ownerId, 20) });
+    } catch (err) {
+      return mapApiError(c, err);
+    }
+  });
+
+  app.get("/webapp/api/creators", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    const state = c.req.query("state") === "enabled" ? "enabled" : "pending";
+    try {
+      return c.json({ ok: true, creators: await auth.deps.creators(auth.ownerId, state, 20) });
+    } catch (err) {
+      return mapApiError(c, err);
+    }
+  });
+
+  app.get("/webapp/api/support", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    try {
+      return c.json({ ok: true, summary: await auth.deps.supportSummary(auth.ownerId) });
+    } catch (err) {
+      return mapApiError(c, err);
+    }
+  });
+
+  app.get("/webapp/api/support/threads/:id", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    const threadId = c.req.param("id");
+    if (!/^[0-9a-f-]{36}$/i.test(threadId)) {
+      return c.json({ ok: false, error: "bad_request", message: "Некорректный чат." }, 400);
+    }
+    try {
+      return c.json({ ok: true, thread: await auth.deps.supportThread(auth.ownerId, threadId) });
+    } catch (err) {
+      return mapApiError(c, err);
+    }
+  });
+
+  app.get("/webapp/api/disputes/:id", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    const disputeId = c.req.param("id").trim();
+    if (!/^[A-Za-z0-9_-]{4,64}$/.test(disputeId)) {
+      return c.json({ ok: false, error: "bad_request", message: "Некорректный ID диспута." }, 400);
+    }
+    try {
+      return c.json({ ok: true, dispute: await auth.deps.dispute(auth.ownerId, disputeId) });
+    } catch (err) {
+      return mapApiError(c, err);
+    }
+  });
+
+  app.post("/webapp/api/actions/run", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    if (!auth.deps.assistantEnabled) {
+      return c.json(
+        {
+          ok: false,
+          error: "assistant_disabled",
+          message: "Режим управления выключен (OWNER_ASSISTANT_ENABLED=false).",
+        },
+        403
+      );
+    }
+
+    let body: {
+      action?: string;
+      object_type?: string;
+      object_id?: string;
+      payload?: Record<string, unknown>;
+      confirm?: boolean;
+    } = {};
+    try {
+      body = (await c.req.json()) as typeof body;
+    } catch {
+      return c.json({ ok: false, error: "bad_request", message: "Некорректный JSON." }, 400);
+    }
+
+    const action = typeof body.action === "string" ? body.action.trim() : "";
+    const objectType = typeof body.object_type === "string" ? body.object_type.trim() : "";
+    const objectId = typeof body.object_id === "string" ? body.object_id.trim() : "";
+    if (!ALLOWED_MINIAPP_ACTIONS.has(action) || !objectType || !objectId) {
+      return c.json({ ok: false, error: "bad_request", message: "Действие не разрешено." }, 400);
+    }
+    if (action === "support.reply_chat" && !auth.deps.mailEnabled) {
+      return c.json(
+        {
+          ok: false,
+          error: "mail_disabled",
+          message: "Отправка сообщений выключена (OWNER_MAIL_ENABLED=false).",
+        },
+        403
+      );
+    }
+
+    try {
+      const issued = await auth.deps.issue(auth.ownerId, {
+        action,
+        object_type: objectType,
+        object_id: objectId,
+        ...(body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)
+          ? { payload: body.payload }
+          : {}),
+      });
+      const stepRes = await auth.deps.step(auth.ownerId, issued.token);
+      if (stepRes.executed) {
+        return c.json({ ok: true, executed: true, step: stepRes });
+      }
+      if (stepRes.needs_confirm && stepRes.confirm_token) {
+        if (body.confirm !== true) {
+          return c.json({
+            ok: true,
+            executed: false,
+            needs_confirm: true,
+            preview: stepRes.preview ?? null,
+            expected_status: stepRes.expected_status ?? null,
+          });
+        }
+        const execRes = await auth.deps.execute(auth.ownerId, stepRes.confirm_token);
+        return c.json({ ok: true, executed: execRes.executed, execute: execRes });
+      }
+      return c.json({ ok: false, error: "upstream", message: "Неожиданный ответ сайта." }, 502);
+    } catch (err) {
+      return mapApiError(c, err);
+    }
+  });
+}

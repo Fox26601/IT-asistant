@@ -476,6 +476,8 @@ test("telegram /dispute <id>: enforces owner privacy, formats status, and attach
   assert.ok(String(msg?.payload?.text).includes("PP-R-DISPUTE-99"));
   assert.ok(String(msg?.payload?.text).includes("evidence-pack.pdf"));
   const inlineBtns = (msg?.payload?.reply_markup?.inline_keyboard ?? []).flat();
-  assert.equal(inlineBtns.length, 1);
+  assert.ok(inlineBtns.length >= 1);
   assert.equal(inlineBtns[0].callback_data, "oa:stop-token-123");
+  assert.equal(inlineBtns[0].style, "danger");
+  assert.ok(inlineBtns.some((b: any) => b.copy_text?.text === "PP-R-DISPUTE-99"));
 });

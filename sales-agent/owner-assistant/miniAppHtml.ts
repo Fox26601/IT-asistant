@@ -1,0 +1,1046 @@
+export function renderOwnerMiniAppHtml(): string {
+  return `<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <title>Панель владельца</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: var(--tg-theme-bg-color, #0f1116);
+      --bg2: var(--tg-theme-secondary-bg-color, #181c24);
+      --text: var(--tg-theme-text-color, #f1f5f9);
+      --hint: var(--tg-theme-hint-color, #94a3b8);
+      --btn: var(--tg-theme-button-color, #3b82f6);
+      --btn-text: var(--tg-theme-button-text-color, #ffffff);
+      --accent: var(--tg-theme-accent-text-color, #60a5fa);
+      --danger: var(--tg-theme-destructive-text-color, #f87171);
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --border: rgba(148, 163, 184, 0.16);
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0 0 74px;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.42 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .title-wrap { display: flex; flex-direction: column; min-width: 0; }
+    .title { font-size: 16px; font-weight: 700; }
+    .subtitle { font-size: 12px; color: var(--hint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .btn {
+      border: 0;
+      border-radius: 10px;
+      padding: 8px 12px;
+      font: 600 13px/1.2 inherit;
+      cursor: pointer;
+      background: var(--btn);
+      color: var(--btn-text);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .btn.secondary { background: var(--bg2); color: var(--text); border: 1px solid var(--border); }
+    .btn.danger { background: rgba(248, 113, 113, 0.16); color: var(--danger); border: 1px solid rgba(248, 113, 113, 0.35); }
+    .btn.success { background: rgba(34, 197, 94, 0.16); color: var(--ok); border: 1px solid rgba(34, 197, 94, 0.35); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    main { padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .card {
+      background: var(--bg2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .kpi-label { font-size: 12px; color: var(--hint); }
+    .kpi-val { font-size: 19px; font-weight: 700; }
+    .kpi-sub { font-size: 11px; color: var(--hint); }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+    .chip {
+      border: 1px solid var(--border);
+      background: var(--bg2);
+      color: var(--text);
+      border-radius: 999px;
+      padding: 6px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .chip.active { background: var(--btn); color: var(--btn-text); border-color: transparent; }
+    input[type="text"], input[type="search"], textarea {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--bg2);
+      color: var(--text);
+      padding: 9px 11px;
+      font: 14px/1.35 inherit;
+      outline: none;
+    }
+    .list-item {
+      background: var(--bg2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      cursor: pointer;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: rgba(96, 165, 250, 0.16);
+      color: var(--accent);
+    }
+    .badge.ok { background: rgba(34, 197, 94, 0.16); color: var(--ok); }
+    .badge.warn { background: rgba(245, 158, 11, 0.16); color: var(--warn); }
+    .badge.danger { background: rgba(248, 113, 113, 0.16); color: var(--danger); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    .muted { color: var(--hint); font-size: 12px; }
+    nav.tabs {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: var(--bg2);
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
+      z-index: 20;
+    }
+    .tab-btn {
+      border: 0;
+      background: transparent;
+      color: var(--hint);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      font: 600 11px/1.1 inherit;
+      padding: 4px 2px;
+      cursor: pointer;
+    }
+    .tab-btn.active { color: var(--accent); }
+    .drawer {
+      position: fixed;
+      inset: 0;
+      background: var(--bg);
+      z-index: 30;
+      overflow-y: auto;
+      padding: 14px 14px 36px;
+      display: none;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .drawer.open { display: flex; }
+    .err-banner {
+      background: rgba(248, 113, 113, 0.16);
+      border: 1px solid rgba(248, 113, 113, 0.35);
+      color: var(--danger);
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 13px;
+    }
+    svg.chart { width: 100%; height: auto; display: block; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title-wrap">
+      <div class="title" id="hdr-title">Панель владельца</div>
+      <div class="subtitle" id="hdr-sub">Подключение к Telegram…</div>
+    </div>
+    <button class="btn secondary" id="btn-refresh" type="button">Обновить</button>
+  </header>
+
+  <main id="app-main"></main>
+
+  <div class="drawer" id="detail-drawer"></div>
+
+  <nav class="tabs" id="tab-bar">
+    <button class="tab-btn active" data-tab="digest" type="button"><span>📊</span><span>Сводка</span></button>
+    <button class="tab-btn" data-tab="orders" type="button"><span>📦</span><span>Заказы</span></button>
+    <button class="tab-btn" data-tab="queue" type="button"><span>🛡</span><span>Очередь</span></button>
+    <button class="tab-btn" data-tab="support" type="button"><span>💬</span><span>Чат</span></button>
+    <button class="tab-btn" data-tab="system" type="button"><span>🩺</span><span>Система</span></button>
+  </nav>
+
+<script>
+(() => {
+  const tg = window.Telegram && window.Telegram.WebApp;
+  const initData = (tg && tg.initData) || "";
+  if (tg) {
+    try { tg.ready(); tg.expand(); } catch {}
+  }
+
+  const params = new URLSearchParams(location.search);
+  const initialTab = ["digest", "orders", "queue", "support", "system"].includes(params.get("tab"))
+    ? params.get("tab")
+    : "digest";
+
+  const state = {
+    tab: initialTab,
+    period: "daily",
+    kind: "all",
+    status: "all",
+    query: "",
+    creatorState: "pending",
+    boot: null,
+    digest: null,
+    orders: null,
+    moderation: null,
+    creators: null,
+    support: null,
+    disputeSearch: "",
+    disputeResult: null,
+    error: "",
+    loading: false,
+  };
+
+  const mainEl = document.getElementById("app-main");
+  const drawerEl = document.getElementById("detail-drawer");
+  const hdrTitle = document.getElementById("hdr-title");
+  const hdrSub = document.getElementById("hdr-sub");
+
+  function haptic(type, val) {
+    try {
+      if (!tg || !tg.HapticFeedback) return;
+      if (type === "impact") tg.HapticFeedback.impactOccurred(val || "light");
+      else if (type === "notify") tg.HapticFeedback.notificationOccurred(val || "success");
+    } catch {}
+  }
+
+  function el(tag, attrs, children) {
+    const node = document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (k === "class") node.className = v;
+        else if (k === "text") node.textContent = v;
+        else if (k === "onclick") node.addEventListener("click", v);
+        else if (k === "oninput") node.addEventListener("input", v);
+        else if (v !== undefined && v !== null) node.setAttribute(k, String(v));
+      }
+    }
+    if (children) {
+      for (const ch of Array.isArray(children) ? children : [children]) {
+        if (ch === null || ch === undefined) continue;
+        node.appendChild(typeof ch === "string" ? document.createTextNode(ch) : ch);
+      }
+    }
+    return node;
+  }
+
+  function fmtMoney(minor, cur) {
+    const n = Number(minor) || 0;
+    return (n / 100).toFixed(2) + " " + String(cur || "USD").toUpperCase();
+  }
+
+  function fmtRev(rev) {
+    if (!Array.isArray(rev) || !rev.length) return "0 USD";
+    return rev.map((r) => fmtMoney(r.amount_minor, r.currency)).join(" + ");
+  }
+
+  async function api(path, opts) {
+    const res = await fetch(path, {
+      method: (opts && opts.method) || "GET",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Telegram-Init-Data": initData,
+      },
+      body: opts && opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+    let data = {};
+    try { data = await res.json(); } catch {}
+    if (!res.ok) {
+      const msg = data.message || data.error || ("HTTP " + res.status);
+      throw new Error(msg);
+    }
+    return data;
+  }
+
+  function confirmDialog(message) {
+    return new Promise((resolve) => {
+      if (tg && typeof tg.showConfirm === "function") {
+        try {
+          tg.showConfirm(message, (ok) => resolve(Boolean(ok)));
+          return;
+        } catch {}
+      }
+      resolve(window.confirm(message));
+    });
+  }
+
+  function notifyAlert(message) {
+    if (tg && typeof tg.showAlert === "function") {
+      try { tg.showAlert(message); return; } catch {}
+    }
+    window.alert(message);
+  }
+
+  function closeDrawer() {
+    drawerEl.classList.remove("open");
+    drawerEl.innerHTML = "";
+    if (tg && tg.BackButton) {
+      try { tg.BackButton.hide(); } catch {}
+    }
+  }
+
+  function openDrawer(renderFn) {
+    drawerEl.innerHTML = "";
+    renderFn(drawerEl);
+    drawerEl.classList.add("open");
+    if (tg && tg.BackButton) {
+      try {
+        tg.BackButton.show();
+        tg.BackButton.onClick(closeDrawer);
+      } catch {}
+    }
+  }
+
+  async function runAction(spec, confirmText) {
+    haptic("impact", "medium");
+    const step = await api("/webapp/api/actions/run", {
+      method: "POST",
+      body: { ...spec, confirm: false },
+    });
+    if (step.needs_confirm) {
+      const ok = await confirmDialog(confirmText || "Подтвердить действие?");
+      if (!ok) return null;
+      const done = await api("/webapp/api/actions/run", {
+        method: "POST",
+        body: { ...spec, confirm: true },
+      });
+      haptic("notify", "success");
+      return done;
+    }
+    haptic("notify", "success");
+    return step;
+  }
+
+  function renderBarChart(byKind) {
+    if (!Array.isArray(byKind) || !byKind.length) {
+      return el("div", { class: "muted", text: "Нет данных по категориям за период." });
+    }
+    const maxVal = Math.max(1, ...byKind.map((x) => Number(x.count) || 0));
+    const width = 320;
+    const rowH = 26;
+    const height = byKind.length * rowH + 8;
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", "0 0 " + width + " " + height);
+    svg.setAttribute("class", "chart");
+
+    byKind.forEach((item, idx) => {
+      const y = idx * rowH + 4;
+      const count = Number(item.count) || 0;
+      const barW = Math.max(4, Math.round((count / maxVal) * 185));
+
+      const lbl = document.createElementNS(svgNS, "text");
+      lbl.setAttribute("x", "0");
+      lbl.setAttribute("y", String(y + 14));
+      lbl.setAttribute("fill", "currentColor");
+      lbl.setAttribute("font-size", "11");
+      lbl.textContent = String(item.kind || "").slice(0, 14);
+      svg.appendChild(lbl);
+
+      const rect = document.createElementNS(svgNS, "rect");
+      rect.setAttribute("x", "96");
+      rect.setAttribute("y", String(y + 3));
+      rect.setAttribute("width", String(barW));
+      rect.setAttribute("height", "14");
+      rect.setAttribute("rx", "4");
+      rect.setAttribute("fill", "var(--btn)");
+      svg.appendChild(rect);
+
+      const num = document.createElementNS(svgNS, "text");
+      num.setAttribute("x", String(102 + barW));
+      num.setAttribute("y", String(y + 14));
+      num.setAttribute("fill", "var(--hint)");
+      num.setAttribute("font-size", "11");
+      num.textContent = String(count);
+      svg.appendChild(num);
+    });
+    return svg;
+  }
+
+  function renderDigestTab() {
+    const d = state.digest || (state.boot && state.boot.digest_daily);
+    const intake = state.boot && state.boot.intake;
+    const flags = (state.boot && state.boot.flags) || {};
+
+    const periodRow = el("div", { class: "chips" }, [
+      el("button", {
+        class: "chip" + (state.period === "daily" ? " active" : ""),
+        text: "За 24 часа",
+        onclick: async () => {
+          state.period = "daily";
+          await loadTabData("digest");
+        },
+      }),
+      el("button", {
+        class: "chip" + (state.period === "weekly" ? " active" : ""),
+        text: "За неделю",
+        onclick: async () => {
+          state.period = "weekly";
+          await loadTabData("digest");
+        },
+      }),
+    ]);
+    mainEl.appendChild(periodRow);
+
+    if (!d) {
+      mainEl.appendChild(el("div", { class: "card", text: "Загрузка сводки…" }));
+      return;
+    }
+
+    const stuckTotal = (d.stuck.bookings || 0) + (d.stuck.customs || 0) + (d.stuck.physical || 0);
+    mainEl.appendChild(
+      el("div", { class: "grid" }, [
+        el("div", { class: "card" }, [
+          el("div", { class: "kpi-label", text: "Выручка" }),
+          el("div", { class: "kpi-val", text: fmtRev(d.paid.revenue) }),
+          el("div", { class: "kpi-sub", text: "Оплат: " + d.paid.count }),
+        ]),
+        el("div", { class: "card" }, [
+          el("div", { class: "kpi-label", text: "Споры / Сбои" }),
+          el("div", { class: "kpi-val", text: d.open_disputes + " / " + d.failed_payments }),
+          el("div", { class: "kpi-sub", text: "Новых подписок: " + d.new_subscriptions }),
+        ]),
+        el("div", { class: "card" }, [
+          el("div", { class: "kpi-label", text: "Зависшие" }),
+          el("div", { class: "kpi-val", text: String(stuckTotal) }),
+          el("div", { class: "kpi-sub", text: "Брони " + d.stuck.bookings + " · Кастом " + d.stuck.customs }),
+        ]),
+        el("div", { class: "card" }, [
+          el("div", { class: "kpi-label", text: "Упавшие задачи" }),
+          el("div", { class: "kpi-val", text: String(d.dead_letter_jobs || 0) }),
+          el("div", { class: "kpi-sub", text: state.period === "weekly" && d.previous ? "Пред. нед: " + d.previous.count : "Очередь OK" }),
+        ]),
+      ])
+    );
+
+    mainEl.appendChild(
+      el("div", { class: "card" }, [
+        el("div", { class: "kpi-label", text: "Распределение по типам" }),
+        renderBarChart(d.by_kind),
+      ])
+    );
+
+    if (intake) {
+      const pauseCard = el("div", { class: "card" }, [
+        el("div", { class: "row" }, [
+          el("strong", { text: "Приём заказов" }),
+          el("span", {
+            class: "badge " + (intake.bookings.paused || intake.customs.paused ? "warn" : "ok"),
+            text: intake.bookings.paused || intake.customs.paused ? "Есть пауза" : "Активен",
+          }),
+        ]),
+        el("div", {
+          class: "muted",
+          text: "Брони: " + (intake.bookings.paused ? "на паузе" : "активны") + " · Кастомы: " + (intake.customs.paused ? "на паузе" : "активны"),
+        }),
+      ]);
+      if (flags.assistant_enabled) {
+        pauseCard.appendChild(
+          el("div", { class: "chips" }, [
+            el("button", {
+              class: "btn secondary",
+              text: "⏸ Всё 24ч",
+              onclick: async () => {
+                try {
+                  await runAction(
+                    { action: "intake.set_pause", object_type: "site_setting", object_id: "both", payload: { target: "both", paused: true, ttl_minutes: 1440 } },
+                    "Поставить брони и кастомы на паузу на 24 часа?"
+                  );
+                  await refreshAll();
+                } catch (e) { notifyAlert(e.message); }
+              },
+            }),
+            el("button", {
+              class: "btn success",
+              text: "▶️ Возобновить всё",
+              onclick: async () => {
+                try {
+                  await runAction(
+                    { action: "intake.set_pause", object_type: "site_setting", object_id: "both", payload: { target: "both", paused: false, ttl_minutes: 0 } },
+                    "Возобновить приём броней и кастомов?"
+                  );
+                  await refreshAll();
+                } catch (e) { notifyAlert(e.message); }
+              },
+            }),
+          ])
+        );
+      }
+      mainEl.appendChild(pauseCard);
+    }
+  }
+
+  async function openOrderDrawer(kind, id) {
+    haptic("impact", "light");
+    openDrawer((box) => box.appendChild(el("div", { class: "card", text: "Загрузка заказа…" })));
+    try {
+      const res = await api("/webapp/api/orders/" + encodeURIComponent(kind) + "/" + encodeURIComponent(id));
+      const o = res.order;
+      openDrawer((box) => {
+        box.appendChild(
+          el("div", { class: "row" }, [
+            el("strong", { text: "Заказ · " + o.kind }),
+            el("button", { class: "btn secondary", text: "Закрыть", onclick: closeDrawer }),
+          ])
+        );
+        const card = el("div", { class: "card" }, [
+          el("div", { class: "row" }, [
+            el("span", { class: "mono", text: o.ref || o.id }),
+            el("span", { class: "badge", text: o.status }),
+          ]),
+          el("div", { class: "kpi-val", text: fmtMoney(o.amount_minor, o.currency) }),
+          el("div", { class: "muted", text: "Клиент: " + (o.customer || "—") }),
+          o.label ? el("div", { text: o.label }) : null,
+          o.created_at ? el("div", { class: "muted", text: "Создан: " + o.created_at }) : null,
+        ]);
+        box.appendChild(card);
+
+        const factEntries = Object.entries(o.facts || {}).filter(([, v]) => v !== null && v !== undefined && v !== "");
+        if (factEntries.length) {
+          const fCard = el("div", { class: "card" }, [el("strong", { text: "Детали заказа" })]);
+          factEntries.slice(0, 14).forEach(([k, v]) => {
+            fCard.appendChild(
+              el("div", { class: "row" }, [
+                el("span", { class: "muted", text: k }),
+                el("span", { class: "mono", text: typeof v === "object" ? JSON.stringify(v) : String(v) }),
+              ])
+            );
+          });
+          box.appendChild(fCard);
+        }
+
+        if (Array.isArray(o.disputes) && o.disputes.length) {
+          const dCard = el("div", { class: "card" }, [el("strong", { text: "Связанные диспуты" })]);
+          o.disputes.forEach((d) => {
+            dCard.appendChild(
+              el("div", { class: "row" }, [
+                el("span", { class: "mono", text: d.id }),
+                el("span", { class: "badge danger", text: d.status + " · " + fmtMoney(d.amount_minor, d.currency) }),
+              ])
+            );
+          });
+          box.appendChild(dCard);
+        }
+      });
+    } catch (e) {
+      openDrawer((box) => {
+        box.appendChild(el("div", { class: "err-banner", text: e.message }));
+        box.appendChild(el("button", { class: "btn secondary", text: "Закрыть", onclick: closeDrawer }));
+      });
+    }
+  }
+
+  function renderOrdersTab() {
+    const kinds = [["all", "Все"], ["payment", "Оплаты"], ["booking", "Брони"], ["customs", "Кастом"], ["physical", "Физ."]];
+    const statuses = [["all", "Любой"], ["open", "Open"], ["paid", "Paid"], ["pending", "Pending"], ["failed", "Failed"]];
+
+    mainEl.appendChild(
+      el("div", { class: "chips" }, kinds.map(([k, lbl]) =>
+        el("button", {
+          class: "chip" + (state.kind === k ? " active" : ""),
+          text: lbl,
+          onclick: async () => { state.kind = k; await loadTabData("orders"); },
+        })
+      ))
+    );
+    mainEl.appendChild(
+      el("div", { class: "chips" }, statuses.map(([s, lbl]) =>
+        el("button", {
+          class: "chip" + (state.status === s ? " active" : ""),
+          text: lbl,
+          onclick: async () => { state.status = s; await loadTabData("orders"); },
+        })
+      ))
+    );
+    const searchInput = el("input", {
+      type: "search",
+      placeholder: "Поиск по ref, клиенту, описанию…",
+      value: state.query,
+      oninput: (e) => {
+        state.query = e.target.value;
+        renderCurrent();
+      },
+    });
+    mainEl.appendChild(searchInput);
+
+    const items = (state.orders || []).filter((it) => {
+      if (!state.query.trim()) return true;
+      const q = state.query.trim().toLowerCase();
+      return [it.ref, it.id, it.customer, it.label, it.status, it.kind].some((v) => String(v || "").toLowerCase().includes(q));
+    });
+
+    if (!items.length) {
+      mainEl.appendChild(el("div", { class: "card", text: "Заказов по фильтру не найдено." }));
+      return;
+    }
+
+    items.forEach((it) => {
+      mainEl.appendChild(
+        el("div", { class: "list-item", onclick: () => openOrderDrawer(it.kind, it.id) }, [
+          el("div", { class: "row" }, [
+            el("strong", { text: it.kind + " · " + fmtMoney(it.amount_minor, it.currency) }),
+            el("span", { class: "badge", text: it.status }),
+          ]),
+          el("div", { class: "muted", text: (it.customer || "—") + " · " + (it.ref || it.id) }),
+        ])
+      );
+    });
+  }
+
+  function renderQueueTab() {
+    const flags = (state.boot && state.boot.flags) || {};
+    const stuck = state.boot && state.boot.stuck;
+    if (stuck) {
+      const sCard = el("div", { class: "card" }, [
+        el("div", { class: "row" }, [
+          el("strong", { text: "⏳ Зависшие заказы" }),
+          el("span", { class: "badge " + (stuck.items.length ? "warn" : "ok"), text: String(stuck.items.length) }),
+        ]),
+      ]);
+      if (!stuck.items.length) {
+        sCard.appendChild(el("div", { class: "muted", text: "Зависших заказов нет." }));
+      } else {
+        stuck.items.slice(0, 10).forEach((it) => {
+          sCard.appendChild(
+            el("div", { class: "list-item", onclick: () => openOrderDrawer(it.kind, it.id) }, [
+              el("div", { class: "row" }, [
+                el("strong", { text: it.kind + " · " + it.age_hours + " ч" }),
+                el("span", { text: fmtMoney(it.amount_minor, it.currency) }),
+              ]),
+              el("div", { class: "muted", text: (it.customer || "—") + " · " + (it.ref || it.id) }),
+            ])
+          );
+        });
+      }
+      mainEl.appendChild(sCard);
+    }
+
+    const mod = state.moderation;
+    if (mod) {
+      const mCard = el("div", { class: "card" }, [
+        el("div", { class: "row" }, [
+          el("strong", { text: "🛡 Жалобы (" + mod.pending + ")" }),
+          el("span", { class: "badge", text: mod.actions_enabled ? "Действия вкл" : "Только чтение" }),
+        ]),
+      ]);
+      if (!mod.items.length) {
+        mCard.appendChild(el("div", { class: "muted", text: "Жалоб в очереди нет." }));
+      } else {
+        mod.items.forEach((it) => {
+          const itemBox = el("div", { class: "list-item" }, [
+            el("div", { class: "row" }, [
+              el("strong", { text: it.reason || "Жалоба" }),
+              el("span", { class: "mono", text: it.id.slice(-8) }),
+            ]),
+            it.content_title ? el("div", { class: "muted", text: it.content_title + (it.creator_slug ? " · @" + it.creator_slug : "") }) : null,
+            it.detail ? el("div", { class: "muted", text: it.detail }) : null,
+          ]);
+          if (flags.assistant_enabled && mod.actions_enabled) {
+            const btns = el("div", { class: "chips" }, [
+              el("button", {
+                class: "btn secondary",
+                text: "Отклонить",
+                onclick: async (ev) => {
+                  ev.stopPropagation();
+                  try {
+                    await runAction({ action: "report.dismiss", object_type: "content_report", object_id: it.id }, "Отклонить жалобу?");
+                    await loadTabData("queue");
+                  } catch (e) { notifyAlert(e.message); }
+                },
+              }),
+              el("button", {
+                class: "btn success",
+                text: "Решена",
+                onclick: async (ev) => {
+                  ev.stopPropagation();
+                  try {
+                    await runAction({ action: "report.resolve", object_type: "content_report", object_id: it.id }, "Закрыть жалобу как решённую?");
+                    await loadTabData("queue");
+                  } catch (e) { notifyAlert(e.message); }
+                },
+              }),
+            ]);
+            if (it.can_takedown) {
+              btns.appendChild(
+                el("button", {
+                  class: "btn danger",
+                  text: "Снять контент",
+                  onclick: async (ev) => {
+                    ev.stopPropagation();
+                    const reason = window.prompt("Причина снятия (от 3 символов):");
+                    if (!reason || reason.trim().length < 3) return;
+                    try {
+                      await runAction(
+                        { action: "report.takedown", object_type: "content_report", object_id: it.id, payload: { reason: reason.trim() } },
+                        "Снять контент с сайта и закрыть жалобу?"
+                      );
+                      await loadTabData("queue");
+                    } catch (e) { notifyAlert(e.message); }
+                  },
+                })
+              );
+            }
+            itemBox.appendChild(btns);
+          }
+          mCard.appendChild(itemBox);
+        });
+      }
+      mainEl.appendChild(mCard);
+    }
+
+    const cr = state.creators;
+    const cCard = el("div", { class: "card" }, [
+      el("div", { class: "row" }, [
+        el("strong", { text: "🧑‍🎤 Креаторы" }),
+        el("div", { class: "chips" }, [
+          el("button", {
+            class: "chip" + (state.creatorState === "pending" ? " active" : ""),
+            text: "Ждут",
+            onclick: async () => { state.creatorState = "pending"; await loadTabData("queue"); },
+          }),
+          el("button", {
+            class: "chip" + (state.creatorState === "enabled" ? " active" : ""),
+            text: "Активные",
+            onclick: async () => { state.creatorState = "enabled"; await loadTabData("queue"); },
+          }),
+        ]),
+      ]),
+    ]);
+    if (cr && cr.items.length) {
+      cr.items.forEach((it) => {
+        const box = el("div", { class: "list-item" }, [
+          el("div", { class: "row" }, [
+            el("strong", { text: "@" + it.slug + (it.display_name ? " · " + it.display_name : "") }),
+            el("span", { class: "badge " + (it.kyc_verified ? "ok" : "danger"), text: it.kyc_verified ? "KYC OK" : "Нет KYC" }),
+          ]),
+          it.owner ? el("div", { class: "muted", text: it.owner }) : null,
+        ]);
+        if (flags.assistant_enabled && cr.actions_enabled) {
+          if (!it.enabled && it.kyc_verified) {
+            box.appendChild(
+              el("button", {
+                class: "btn success",
+                text: "Активировать",
+                onclick: async () => {
+                  try {
+                    await runAction({ action: "creator.approve", object_type: "creator_profile", object_id: it.id }, "Активировать креатора @" + it.slug + "?");
+                    await loadTabData("queue");
+                  } catch (e) { notifyAlert(e.message); }
+                },
+              })
+            );
+          } else if (it.enabled) {
+            box.appendChild(
+              el("button", {
+                class: "btn danger",
+                text: "Отключить",
+                onclick: async () => {
+                  try {
+                    await runAction({ action: "creator.disable", object_type: "creator_profile", object_id: it.id }, "Отключить креатора @" + it.slug + "?");
+                    await loadTabData("queue");
+                  } catch (e) { notifyAlert(e.message); }
+                },
+              })
+            );
+          }
+        }
+        cCard.appendChild(box);
+      });
+    } else {
+      cCard.appendChild(el("div", { class: "muted", text: "Список пуст." }));
+    }
+    mainEl.appendChild(cCard);
+
+    const dCard = el("div", { class: "card" }, [
+      el("strong", { text: "⚖️ Поиск диспута" }),
+      el("div", { class: "row" }, [
+        el("input", {
+          type: "text",
+          placeholder: "ID диспута (например PP-R-…)",
+          value: state.disputeSearch,
+          oninput: (e) => { state.disputeSearch = e.target.value; },
+        }),
+        el("button", {
+          class: "btn",
+          text: "Найти",
+          onclick: async () => {
+            const id = state.disputeSearch.trim();
+            if (!id) return;
+            try {
+              const res = await api("/webapp/api/disputes/" + encodeURIComponent(id));
+              state.disputeResult = res.dispute;
+              renderCurrent();
+            } catch (e) { notifyAlert(e.message); }
+          },
+        }),
+      ]),
+    ]);
+    if (state.disputeResult) {
+      const d = state.disputeResult;
+      dCard.appendChild(
+        el("div", { class: "list-item" }, [
+          el("div", { class: "row" }, [
+            el("span", { class: "mono", text: d.external_dispute_id || d.id }),
+            el("span", { class: "badge danger", text: d.status + " · " + d.contest_state }),
+          ]),
+          el("div", { text: fmtMoney(d.amount_minor, d.currency) + " · " + (d.customer || "—") }),
+          d.can_stop && flags.assistant_enabled
+            ? el("button", {
+                class: "btn danger",
+                text: "🛑 Стоп авто-оспаривание",
+                onclick: async () => {
+                  try {
+                    await runAction({ action: "dispute.stop_auto", object_type: "payment_dispute", object_id: d.id }, "Остановить авто-оспаривание диспута?");
+                    const refreshed = await api("/webapp/api/disputes/" + encodeURIComponent(d.id));
+                    state.disputeResult = refreshed.dispute;
+                    renderCurrent();
+                  } catch (e) { notifyAlert(e.message); }
+                },
+              })
+            : null,
+        ])
+      );
+    }
+    mainEl.appendChild(dCard);
+  }
+
+  async function openThreadDrawer(threadId) {
+    haptic("impact", "light");
+    openDrawer((box) => box.appendChild(el("div", { class: "card", text: "Загрузка переписки…" })));
+    try {
+      const res = await api("/webapp/api/support/threads/" + encodeURIComponent(threadId));
+      const th = res.thread;
+      const flags = (state.boot && state.boot.flags) || {};
+      let replyText = "";
+      openDrawer((box) => {
+        box.appendChild(
+          el("div", { class: "row" }, [
+            el("strong", { text: "Чат #" + th.thread_id.slice(-8) }),
+            el("button", { class: "btn secondary", text: "Закрыть", onclick: closeDrawer }),
+          ])
+        );
+        box.appendChild(el("div", { class: "muted", text: "Клиент: " + (th.customer || "—") }));
+        const msgBox = el("div", { class: "card" });
+        (th.messages || []).forEach((m) => {
+          const who = m.role === "support" ? "Ты" : m.role === "customer" ? "Клиент" : m.role;
+          msgBox.appendChild(
+            el("div", { class: "list-item" }, [
+              el("div", { class: "muted", text: who + (m.created_at ? " · " + m.created_at : "") }),
+              el("div", { text: m.body }),
+            ])
+          );
+        });
+        box.appendChild(msgBox);
+        if (flags.assistant_enabled && flags.mail_enabled) {
+          const area = el("textarea", {
+            rows: "3",
+            placeholder: "Ответ клиенту в чат поддержки…",
+            oninput: (e) => { replyText = e.target.value; },
+          });
+          box.appendChild(area);
+          box.appendChild(
+            el("button", {
+              class: "btn",
+              text: "Отправить ответ в чат",
+              onclick: async () => {
+                if (!replyText.trim()) return;
+                try {
+                  await runAction(
+                    { action: "support.reply_chat", object_type: "support_thread", object_id: th.thread_id, payload: { body: replyText.trim() } },
+                    "Отправить ответ клиенту в чат поддержки?"
+                  );
+                  await openThreadDrawer(th.thread_id);
+                } catch (e) { notifyAlert(e.message); }
+              },
+            })
+          );
+        } else {
+          box.appendChild(el("div", { class: "muted", text: "Отправка ответов отключена (OWNER_MAIL_ENABLED / OWNER_ASSISTANT_ENABLED=false)." }));
+        }
+      });
+    } catch (e) {
+      openDrawer((box) => {
+        box.appendChild(el("div", { class: "err-banner", text: e.message }));
+        box.appendChild(el("button", { class: "btn secondary", text: "Закрыть", onclick: closeDrawer }));
+      });
+    }
+  }
+
+  function renderSupportTab() {
+    const s = state.support || (state.boot && state.boot.support);
+    if (!s) {
+      mainEl.appendChild(el("div", { class: "card", text: "Загрузка обращений…" }));
+      return;
+    }
+    mainEl.appendChild(
+      el("div", { class: "card" }, [
+        el("div", { class: "row" }, [
+          el("strong", { text: "Обращения" }),
+          el("span", { class: "badge", text: "Ждут " + s.threads_awaiting + " · Stash " + s.stash_open + " · Эскал. " + s.escalations_open }),
+        ]),
+      ])
+    );
+    if (!s.threads.length) {
+      mainEl.appendChild(el("div", { class: "card", text: "Открытых обращений нет." }));
+      return;
+    }
+    s.threads.forEach((t) => {
+      mainEl.appendChild(
+        el("div", { class: "list-item", onclick: () => openThreadDrawer(t.thread_id) }, [
+          el("div", { class: "row" }, [
+            el("strong", { text: "#" + t.thread_id.slice(-8) + " · " + (t.customer || "—") }),
+            el("span", { class: "badge " + (t.awaiting_hours >= 2 ? "danger" : "warn"), text: t.awaiting_hours + "ч" }),
+          ]),
+          el("div", { class: "muted", text: t.preview || "—" }),
+        ])
+      );
+    });
+  }
+
+  function renderSystemTab() {
+    const h = state.boot && state.boot.health;
+    const ready = state.boot && state.boot.site_ready;
+    const flags = (state.boot && state.boot.flags) || {};
+    if (!h) {
+      mainEl.appendChild(el("div", { class: "card", text: "Загрузка статуса…" }));
+      return;
+    }
+    const items = [
+      ["Сайт (ready)", ready ? "OK" : "Проблема"],
+      ["База данных", h.database_ok ? "OK" : "Проблема"],
+      ["Таблица споров", h.dispute_table_ready ? "OK" : "Проблема"],
+      ["Очередь задач", String(h.jobs_pending)],
+      ["Упавших (24ч)", String(h.jobs_failed_24h)],
+      ["Зависших вебхуков", String(h.webhooks_stuck)],
+      ["Ошибок оплаты (15м)", String(h.failed_payments_15m)],
+      ["Открытых споров", String(h.open_disputes)],
+      ["Push владельцу", h.owner_push_enabled ? (h.owner_push_configured ? "Вкл" : "Не настроен") : "Выкл"],
+      ["Кнопки управления", flags.assistant_enabled ? "Вкл" : "Выкл"],
+      ["Отправка писем", flags.mail_enabled ? "Вкл" : "Выкл"],
+    ];
+    const card = el("div", { class: "card" }, [el("strong", { text: "Состояние сервисов" })]);
+    items.forEach(([k, v]) => {
+      card.appendChild(el("div", { class: "row" }, [el("span", { class: "muted", text: k }), el("span", { class: "mono", text: v })]));
+    });
+    if (h.last_paid_at) {
+      card.appendChild(el("div", { class: "row" }, [el("span", { class: "muted", text: "Последняя оплата" }), el("span", { class: "mono", text: h.last_paid_at })]));
+    }
+    mainEl.appendChild(card);
+  }
+
+  function renderCurrent() {
+    mainEl.innerHTML = "";
+    if (state.error) {
+      mainEl.appendChild(el("div", { class: "err-banner", text: state.error }));
+    }
+    if (state.tab === "digest") renderDigestTab();
+    else if (state.tab === "orders") renderOrdersTab();
+    else if (state.tab === "queue") renderQueueTab();
+    else if (state.tab === "support") renderSupportTab();
+    else renderSystemTab();
+  }
+
+  async function loadTabData(tab) {
+    state.error = "";
+    try {
+      if (tab === "digest") {
+        const res = await api("/webapp/api/digest?period=" + state.period);
+        state.digest = res.digest;
+      } else if (tab === "orders") {
+        const q = new URLSearchParams();
+        if (state.kind !== "all") q.set("kind", state.kind);
+        if (state.status !== "all") q.set("status", state.status);
+        q.set("limit", "40");
+        const res = await api("/webapp/api/orders?" + q.toString());
+        state.orders = res.items || [];
+      } else if (tab === "queue") {
+        const [mod, cr] = await Promise.all([
+          api("/webapp/api/moderation"),
+          api("/webapp/api/creators?state=" + state.creatorState),
+        ]);
+        state.moderation = mod.queue;
+        state.creators = cr.creators;
+      } else if (tab === "support") {
+        const res = await api("/webapp/api/support");
+        state.support = res.summary;
+      } else if (tab === "system") {
+        state.boot = await api("/webapp/api/bootstrap");
+      }
+    } catch (e) {
+      state.error = e.message;
+    }
+    renderCurrent();
+  }
+
+  async function refreshAll() {
+    state.error = "";
+    try {
+      state.boot = await api("/webapp/api/bootstrap");
+      const u = state.boot.owner || {};
+      hdrTitle.textContent = "Панель владельца";
+      hdrSub.textContent = (u.first_name || "Owner") + (u.username ? " @" + u.username : "") + " · ID " + u.id;
+      await loadTabData(state.tab);
+    } catch (e) {
+      hdrSub.textContent = "Доступ запрещён";
+      state.error = "Не удалось авторизоваться через Telegram Mini App: " + e.message;
+      renderCurrent();
+    }
+  }
+
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const next = btn.getAttribute("data-tab");
+      if (!next) return;
+      state.tab = next;
+      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      haptic("impact", "light");
+      closeDrawer();
+      await loadTabData(next);
+    });
+  });
+  document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.getAttribute("data-tab") === state.tab));
+
+  document.getElementById("btn-refresh").addEventListener("click", async () => {
+    haptic("impact", "light");
+    await refreshAll();
+  });
+
+  refreshAll();
+})();
+</script>
+</body>
+</html>`;
+}

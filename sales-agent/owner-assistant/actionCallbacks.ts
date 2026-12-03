@@ -94,7 +94,7 @@ export function buildConfirmKeyboard(confirmToken: string): InlineKeyboard {
     throw new Error("confirm_token exceeds telegram callback_data limit");
   }
   return new InlineKeyboard()
-    .text("🔴 Да, подтвердить", cbData)
+    .text({ text: "🔴 Да, подтвердить", style: "danger" }, cbData)
     .text("Отмена", "oa_cancel");
 }
 

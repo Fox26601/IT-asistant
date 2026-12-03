@@ -7,7 +7,9 @@ import {
   formatConfirmPrompt,
   safeAnswerCallback,
 } from "./actionCallbacks.js";
-import { extractActionButtons } from "./eventFormat.js";
+import { buildCreatorsView, buildModerationView } from "./cardsView.js";
+import { replyHtmlCard } from "./cardsCallbacks.js";
+import { actionButtonStyle, extractActionButtons } from "./eventFormat.js";
 import {
   fetchModerationQueue,
   fetchPendingCreators,
@@ -41,6 +43,7 @@ export type OwnerModerationDeps = {
   step(ownerId: string, token: string, idempotencyKey?: string): Promise<StepActionResult>;
   checkRateLimit?(ownerId: string): Promise<boolean>;
   adminBaseUrl?: string;
+  publicBaseUrl?: string;
 };
 
 export function defaultOwnerModerationDeps(): OwnerModerationDeps {
@@ -54,6 +57,7 @@ export function defaultOwnerModerationDeps(): OwnerModerationDeps {
       ? (id) => checkOwnerRateLimit(`tg_cb:${id}`, 30, 60)
       : undefined,
     adminBaseUrl: config.siteBaseUrl,
+    publicBaseUrl: config.publicBaseUrl,
   };
 }
 
@@ -100,14 +104,15 @@ export function reportKeyboard(
   const kb = new InlineKeyboard();
   let any = false;
   for (const btn of extractActionButtons(item.buttons)) {
-    kb.text(btn.label, btn.token);
+    const style = actionButtonStyle(btn.action);
+    kb.text(style ? { text: btn.label, style } : btn.label, btn.token);
     any = true;
   }
   if (item.can_takedown) {
     const data = takedownCallbackData(item.id);
     if (data) {
       if (any) kb.row();
-      kb.text("🗑 Снять контент…", data);
+      kb.text({ text: "🗑 Снять контент…", style: "danger" }, data);
       any = true;
     }
   }
@@ -139,7 +144,10 @@ export function creatorKeyboard(
   if (!actionsEnabled) return undefined;
   const kb = new InlineKeyboard();
   const buttons = extractActionButtons(item.buttons);
-  buttons.forEach((btn) => kb.text(btn.label, btn.token));
+  buttons.forEach((btn) => {
+    const style = actionButtonStyle(btn.action);
+    kb.text(style ? { text: btn.label, style } : btn.label, btn.token);
+  });
   return buttons.length ? kb : undefined;
 }
 
@@ -163,18 +171,16 @@ export async function handleModerationCommand(
     await ctx.reply("Жалоб в очереди нет.");
     return;
   }
-  const buttonsOn = deps.assistantEnabled && q.actions_enabled;
-  const head = [`🛡 Жалобы в очереди: ${q.pending} (показано ${q.items.length})`];
-  if (!deps.assistantEnabled) {
-    head.push("ℹ️ Управление кнопками выключено (OWNER_ASSISTANT_ENABLED=false).");
-  } else if (!q.actions_enabled) {
-    head.push("ℹ️ Запись на сайте выключена (OWNER_WRITE_ENABLED=false): только просмотр.");
-  }
-  await ctx.reply(head.join("\n"));
-  for (const item of q.items) {
-    const kb = reportKeyboard(item, buttonsOn);
-    await ctx.reply(formatReportCard(item, deps.adminBaseUrl), kb ? { reply_markup: kb } : undefined);
-  }
+  await replyHtmlCard(
+    ctx,
+    buildModerationView({
+      queue: q,
+      page: 0,
+      assistantEnabled: deps.assistantEnabled,
+      adminBaseUrl: deps.adminBaseUrl,
+      publicBaseUrl: deps.publicBaseUrl ?? "",
+    })
+  );
 }
 
 export async function handleCreatorsCommand(
@@ -193,20 +199,17 @@ export async function handleCreatorsCommand(
     await ctx.reply(state === "enabled" ? "Активных креаторов нет." : "Креаторов, ждущих активации, нет.");
     return;
   }
-  const buttonsOn = deps.assistantEnabled && list.actions_enabled;
-  const head = [
-    `🧑‍🎤 ${state === "enabled" ? "Активные креаторы" : "Ждут активации"}: ${list.total} (показано ${list.items.length})`,
-  ];
-  if (!deps.assistantEnabled) {
-    head.push("ℹ️ Управление кнопками выключено (OWNER_ASSISTANT_ENABLED=false).");
-  } else if (!list.actions_enabled) {
-    head.push("ℹ️ Запись на сайте выключена (OWNER_WRITE_ENABLED=false): только просмотр.");
-  }
-  await ctx.reply(head.join("\n"));
-  for (const item of list.items) {
-    const kb = creatorKeyboard(item, buttonsOn);
-    await ctx.reply(formatCreatorCard(item, deps.adminBaseUrl), kb ? { reply_markup: kb } : undefined);
-  }
+  await replyHtmlCard(
+    ctx,
+    buildCreatorsView({
+      list,
+      state,
+      page: 0,
+      assistantEnabled: deps.assistantEnabled,
+      adminBaseUrl: deps.adminBaseUrl,
+      publicBaseUrl: deps.publicBaseUrl ?? "",
+    })
+  );
 }
 
 /** Issues a takedown token with the owner's reason and moves it to the confirm prompt. */
