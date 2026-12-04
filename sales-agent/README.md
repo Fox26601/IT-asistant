@@ -144,7 +144,7 @@ Owner-only commands (private chat, allowlisted owner):
 - `/mail to <address> [kiniks|gmail] <text>` drafts a letter to a third-party address (separate confirmation button).
 - `/support` shows the support inbox summary with a reply-draft button per waiting chat; `/reply <ref> <text>` drafts a manual reply.
 
-Every send is a two-step confirmation on the site (`mail.send`, `support.reply_chat`). The default mailbox is `kiniks`; the personal Gmail mailbox needs its own confirmation. Sending is refused unless `OWNER_MAIL_ENABLED=true`; drafts and the summary keep working. Mail goes out through a policy layer (one recipient, no CR/LF, denylist, no attachments, Postgres quota of `OWNER_MAIL_HOURLY_LIMIT` per hour and `OWNER_MAIL_DAILY_LIMIT` per day). Draft tables `owner_mail_drafts` and `owner_reply_drafts` are created by `ensureSchema()`.
+Every send is a two-step confirmation on the site (`mail.send`, `support.reply_chat`). The default mailbox is the personal Gmail (`SMTP_FROM`) and needs its own confirmation button; `kiniks` (`KINIKS_SMTP_FROM`) is used only when picked or typed. Sending is refused unless `OWNER_MAIL_ENABLED=true`; drafts and the summary keep working. Mail goes out through a policy layer (one recipient, no CR/LF, denylist, no attachments, Postgres quota of `OWNER_MAIL_HOURLY_LIMIT` per hour and `OWNER_MAIL_DAILY_LIMIT` per day). Draft tables `owner_mail_drafts` and `owner_reply_drafts` are created by `ensureSchema()`.
 
 ### Owner dialogue (read-only)
 

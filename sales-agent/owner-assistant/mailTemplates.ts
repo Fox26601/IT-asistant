@@ -1,5 +1,6 @@
 import type { MailboxId } from "../mail/corpMail.js";
 import {
+  OWNER_MAIL_DEFAULT_MAILBOX,
   OWNER_MAIL_SIGNOFF,
   normalizeBody,
   sanitizeSubject,
@@ -120,7 +121,7 @@ export function parseMailArgs(raw: string): MailCommand {
   const m = /^(\S+)\s+(\S+)(?:[ \t]+(kiniks|gmail|default)(?=\s|$))?(?:\s+([\s\S]+))?$/i.exec(input);
   if (!m) return { kind: "invalid" };
   const [, first, second, mailboxWord, rest = ""] = m;
-  const mailbox = mailboxWord ? MAILBOX_WORDS[mailboxWord.toLowerCase()] : "kiniks";
+  const mailbox = mailboxWord ? MAILBOX_WORDS[mailboxWord.toLowerCase()] : OWNER_MAIL_DEFAULT_MAILBOX;
   const { subject, text } = splitSubject(rest);
 
   if (first.toLowerCase() === "to") {
@@ -133,10 +134,10 @@ export function parseMailArgs(raw: string): MailCommand {
 }
 
 export const MAIL_USAGE = [
-  "Письмо клиенту заказа (подтверждение кнопкой, от kiniks@):",
+  "Письмо клиенту заказа (по умолчанию с личного Gmail, нужно отдельное подтверждение):",
   "/mail <payment|booking|customs|physical> <id заказа> [текст]",
   "Без текста — выбор шаблона. Первая строка «Тема: …» задаёт тему.",
-  "Личный Gmail только явно: /mail <вид> <id> gmail <текст>",
-  "Сторонний адрес (доп. подтверждение): /mail to <адрес> [gmail] <текст>",
+  "Ящик kiniks@symbolicpleasures.com: /mail <вид> <id> kiniks <текст>",
+  "Сторонний адрес (доп. подтверждение): /mail to <адрес> [kiniks] <текст>",
   "Вложений нет. Подпись: Symbolic Pleasures team.",
 ].join("\n");

@@ -25,6 +25,7 @@ import {
   formatOrders,
   formatStuck,
 } from "./digestFormat.js";
+import { OWNER_MAIL_DEFAULT_MAILBOX } from "../mail/ownerMailGovernance.js";
 import { createMailDraft, renderDraftCard, type OwnerMailDeps } from "./mailFlow.js";
 import { ORDER_ID_RE, isMailOrderKind, isTemplateId, templateContent } from "./mailTemplates.js";
 import { createDraftForThread, formatReplyCard, type OwnerSupportDeps } from "./supportFlow.js";
@@ -100,7 +101,7 @@ export function defaultDialogueDrafts(
       const res = await createMailDraft(
         {
           ownerId,
-          mailbox: "kiniks",
+          mailbox: OWNER_MAIL_DEFAULT_MAILBOX,
           subject: content.subject,
           text: content.text,
           target: "order",

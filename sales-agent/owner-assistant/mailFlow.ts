@@ -6,6 +6,7 @@ import {
   classifySendError,
   currentMailPolicy,
   mailboxConfigured,
+  OWNER_MAIL_DEFAULT_MAILBOX,
   refusalTextRu,
   sendGovernedOwnerMail,
   type GovernedSendResult,
@@ -91,7 +92,7 @@ function cbData(data: string): string | null {
 }
 
 function mailboxLabel(m: MailboxId): string {
-  return m === "kiniks" ? "kiniks (основной)" : "⚠️ личный Gmail";
+  return m === "kiniks" ? "kiniks (symbolicpleasures)" : "⚠️ личный Gmail (по умолчанию)";
 }
 
 function recipientLabel(d: MailDraft): string {
@@ -467,7 +468,7 @@ export async function handleMailCallback(
       }
       const tpl = templateContent(tplId as MailTemplateId, orderId);
       const res = await createMailDraft(
-        { ownerId, mailbox: "kiniks", subject: tpl.subject, text: tpl.text, target: "order", orderKind: kind, orderId },
+        { ownerId, mailbox: OWNER_MAIL_DEFAULT_MAILBOX, subject: tpl.subject, text: tpl.text, target: "order", orderKind: kind, orderId },
         deps
       );
       if (!res.ok) {

@@ -14,7 +14,7 @@ import {
 } from "./corpMail.js";
 
 export const OWNER_MAIL_SIGNOFF = "Symbolic Pleasures team";
-export const OWNER_MAIL_DEFAULT_MAILBOX: MailboxId = "kiniks";
+export const OWNER_MAIL_DEFAULT_MAILBOX: MailboxId = "default";
 
 const MAX_SUBJECT = 200;
 const MAX_BODY = 2500;
