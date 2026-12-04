@@ -17,6 +17,7 @@ import { redactSecrets } from "../shared/security/redact.js";
 import { runDigestCron } from "./scheduler.js";
 import { buildDraft, draftIntact, memoryMailDraftStore, pendingAcks } from "./mailDrafts.js";
 import { createMailDraft, orderMailButtonData, renderDraftCard, type OwnerMailDeps } from "./mailFlow.js";
+import { OWNER_MAIL_DEFAULT_MAILBOX } from "../mail/ownerMailGovernance.js";
 import { parseMailArgs } from "./mailTemplates.js";
 import type { ExecuteActionResult, IssueActionInput, SupportSummary, SupportThreadDetail } from "./ownerApi.js";
 import {
@@ -284,6 +285,8 @@ test("/mail argument parsing", () => {
   assert.deepEqual(parseMailArgs(""), { kind: "help" });
   const order = parseMailArgs(`payment ${ORDER_ID}`);
   assert.equal(order.kind, "order");
+  const noWord = parseMailArgs(`payment ${ORDER_ID} hello there`);
+  assert.equal(noWord.kind === "order" && noWord.mailbox, "default");
   const custom = parseMailArgs(`booking ${ORDER_ID} gmail Subject: Hi\nBody text`);
   assert.equal(custom.kind, "order");
   if (custom.kind === "order") {
@@ -295,8 +298,12 @@ test("/mail argument parsing", () => {
   assert.equal(ext.kind, "external");
   if (ext.kind === "external") {
     assert.equal(ext.to, "someone@else.test");
-    assert.equal(ext.mailbox, "kiniks");
+    assert.equal(ext.mailbox, "default");
   }
+  const kiniksOrder = parseMailArgs(`payment ${ORDER_ID} kiniks hello`);
+  assert.equal(kiniksOrder.kind === "order" && kiniksOrder.mailbox, "kiniks");
+  const kiniksExt = parseMailArgs("to a@b.test KINIKS hello");
+  assert.equal(kiniksExt.kind === "external" && kiniksExt.mailbox, "kiniks");
   assert.deepEqual(parseMailArgs("bogus 123"), { kind: "invalid" });
   assert.deepEqual(parseMailArgs("to a@b.test"), { kind: "invalid" });
 });
@@ -509,9 +516,9 @@ function makeHarness(opts: { mailEnabled?: boolean; assistantEnabled?: boolean; 
 }
 
 async function draftForOrder(h: Harness): Promise<string> {
-  await h.cmd(OWNER_ID, `/mail payment ${ORDER_ID} Subject: Order update\nYour order is ready.`);
+  await h.cmd(OWNER_ID, `/mail payment ${ORDER_ID} kiniks Subject: Order update\nYour order is ready.`);
   const sendBtn = h.buttons().find((b) => b.startsWith("om:s:"));
-  assert.ok(sendBtn, "send button present for a customer recipient on the default mailbox");
+  assert.ok(sendBtn, "send button present for a customer recipient on the kiniks mailbox");
   return sendBtn!.slice("om:s:".length);
 }
 
@@ -578,7 +585,7 @@ test("mail flow: draft tampered in storage after preview is blocked at send time
 
 test("mail flow: external address needs its own ack and the 2-step; no send without them", async () => {
   const h = makeHarness();
-  await h.cmd(OWNER_ID, "/mail to friend@elsewhere.test Subject: Hi\nPlease contact us.");
+  await h.cmd(OWNER_ID, "/mail to friend@elsewhere.test kiniks Subject: Hi\nPlease contact us.");
   assert.equal(h.buttons().some((b) => b.startsWith("om:s:")), false, "no send button before the external ack");
   const xa = h.buttons().find((b) => b.startsWith("om:xa:"))!;
   assert.ok(xa);
@@ -601,7 +608,7 @@ test("mail flow: external address needs its own ack and the 2-step; no send with
   assert.equal(h.sentMails[0].to, "friend@elsewhere.test");
 });
 
-test("mail flow: personal Gmail mailbox needs an explicit ack and is never the default", async () => {
+test("mail flow: personal Gmail mailbox needs an explicit ack and is the default sender", async () => {
   const h = makeHarness();
   const id = await draftForOrder(h);
   assert.equal(h.mailStore.rows.get(id)?.mailbox, "kiniks");
@@ -616,6 +623,64 @@ test("mail flow: personal Gmail mailbox needs an explicit ack and is never the d
   assert.equal((h.issued[0].payload as Record<string, unknown>).default_mailbox_ack, true);
   const row = h.mailStore.rows.get(id)!;
   assert.equal(draftIntact(row), true);
+});
+
+test("default mailbox constant is the personal Gmail, kiniks stays selectable", () => {
+  assert.equal(OWNER_MAIL_DEFAULT_MAILBOX, "default");
+  assert.notEqual(OWNER_MAIL_DEFAULT_MAILBOX, "kiniks");
+});
+
+test("mail flow: /mail to <addr> without a mailbox word defaults to Gmail with the personal-Gmail ack and no send until acked", async () => {
+  const h = makeHarness();
+  await h.cmd(OWNER_ID, "/mail to friend@elsewhere.test Subject: Hi\nPlease contact us.");
+  const xa = h.buttons().find((b) => b.startsWith("om:xa:"))!;
+  const ga = h.buttons().find((b) => b.startsWith("om:ga:"))!;
+  assert.ok(xa && ga, "external and personal Gmail acks are both required");
+  assert.equal(h.buttons().some((b) => b.startsWith("om:s:")), false);
+  const id = xa.slice("om:xa:".length);
+  assert.equal(h.mailStore.rows.get(id)?.mailbox, "default");
+  assert.ok(h.texts().some((t) => t.includes("личный Gmail") && t.includes("Нужно отдельное подтверждение")));
+  assert.ok(h.buttons().includes(`om:k:${id}`), "kiniks stays selectable from the card");
+
+  await h.cb(OWNER_ID, `om:s:${id}`);
+  assert.equal(h.issued.length, 0, "forced send before acks is refused");
+  await h.cb(OWNER_ID, xa);
+  await h.cb(OWNER_ID, `om:s:${id}`);
+  assert.equal(h.issued.length, 0, "Gmail ack still missing");
+  await h.cb(OWNER_ID, ga);
+  await h.cb(OWNER_ID, `om:s:${id}`);
+  assert.equal(h.issued.length, 1);
+  assert.equal((h.issued[0].payload as Record<string, unknown>).mailbox, "default");
+  assert.equal((h.issued[0].payload as Record<string, unknown>).default_mailbox_ack, true);
+  await h.cb(OWNER_ID, h.buttons().filter((b) => b.startsWith("om2:")).pop()!);
+  assert.equal(h.sentMails.length, 1);
+  assert.equal(h.sentMails[0].mailbox, "default");
+});
+
+test("mail flow: explicit kiniks in /mail to selects kiniks without the Gmail ack", async () => {
+  const h = makeHarness();
+  await h.cmd(OWNER_ID, "/mail to friend@elsewhere.test kiniks Subject: Hi\nPlease contact us.");
+  assert.equal(h.buttons().some((b) => b.startsWith("om:ga:")), false);
+  const xa = h.buttons().find((b) => b.startsWith("om:xa:"))!;
+  const id = xa.slice("om:xa:".length);
+  assert.equal(h.mailStore.rows.get(id)?.mailbox, "kiniks");
+  await h.cb(OWNER_ID, xa);
+  await h.cb(OWNER_ID, `om:s:${id}`);
+  await h.cb(OWNER_ID, h.buttons().filter((b) => b.startsWith("om2:")).pop()!);
+  assert.equal(h.sentMails.length, 1);
+  assert.equal(h.sentMails[0].mailbox, "kiniks");
+});
+
+test("mail flow: order template draft from /mail without text defaults to Gmail", async () => {
+  const h = makeHarness();
+  await h.cmd(OWNER_ID, `/mail payment ${ORDER_ID}`);
+  const tpl = h.buttons().find((b) => b.startsWith("om:t:"));
+  assert.ok(tpl, "template picker shown");
+  await h.cb(OWNER_ID, tpl!);
+  const ga = h.buttons().find((b) => b.startsWith("om:ga:"));
+  assert.ok(ga, "personal Gmail ack required for the default mailbox");
+  const id = ga!.slice("om:ga:".length);
+  assert.equal(h.mailStore.rows.get(id)?.mailbox, "default");
 });
 
 test("mail flow: switching mailbox recomputes the hash and resets the Gmail ack", async () => {
@@ -633,7 +698,7 @@ test("mail flow: switching mailbox recomputes the hash and resets the Gmail ack"
 
 test("mail flow: OWNER_MAIL_ENABLED=false refuses send but still builds drafts", async () => {
   const h = makeHarness({ mailEnabled: false });
-  await h.cmd(OWNER_ID, `/mail payment ${ORDER_ID} Hello there`);
+  await h.cmd(OWNER_ID, `/mail payment ${ORDER_ID} kiniks Hello there`);
   const text = h.texts().join("\n");
   assert.ok(text.includes("OWNER_MAIL_ENABLED=false"));
   const sendBtn = h.buttons().find((b) => b.startsWith("om:s:"))!;

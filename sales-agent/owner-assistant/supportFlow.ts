@@ -1,6 +1,6 @@
 import { InlineKeyboard, type Context } from "grammy";
 import { config } from "../config/env.js";
-import { refusalTextRu } from "../mail/ownerMailGovernance.js";
+import { OWNER_MAIL_DEFAULT_MAILBOX, refusalTextRu } from "../mail/ownerMailGovernance.js";
 import { redactSecrets } from "../shared/security/redact.js";
 import { EMPTY_KEYBOARD, safeAnswerCallback, safeEditCard } from "./actionCallbacks.js";
 import { buildSupportView } from "./cardsView.js";
@@ -96,7 +96,7 @@ export function formatReplyCard(d: ReplyDraft, customer: string, mailEnabled: bo
   const kb = new InlineKeyboard()
     .text({ text: "💬 Отправить в чат", style: "primary" }, `os:c:${d.id}`)
     .row()
-    .text("✉️ По email (kiniks)", `os:e:${d.id}`)
+    .text("✉️ По email", `os:e:${d.id}`)
     .row();
   if (d.source !== "owner") kb.text("🔄 Заново", `os:r:${d.id}`);
   kb.text("Отмена", `os:x:${d.id}`);
@@ -240,7 +240,7 @@ async function toEmail(ctx: Context, ownerId: string, id: string, deps: OwnerSup
   const res = await createMailDraft(
     {
       ownerId,
-      mailbox: "kiniks",
+      mailbox: OWNER_MAIL_DEFAULT_MAILBOX,
       subject: EMAIL_SUBJECT,
       text: d.body,
       target: "order",
