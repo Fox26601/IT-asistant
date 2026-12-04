@@ -37,6 +37,7 @@ export type OwnerOrderItem = {
   amount_minor: number;
   currency: string;
   customer: string;
+  is_test?: boolean;
   created_at: string;
   updated_at: string;
 };
@@ -49,6 +50,7 @@ export type OwnerOrderDispute = {
   reason: string;
   amount_minor: number;
   currency: string;
+  is_test?: boolean;
   response_due_at?: string;
   opened_at: string;
 };
@@ -654,6 +656,7 @@ export type OwnerDisputeStatus = {
   reason: string;
   amount_minor: number;
   currency: string;
+  is_test?: boolean;
   order_id?: string;
   customer?: string;
   auto_contest_stopped: boolean;
