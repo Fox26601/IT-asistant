@@ -254,8 +254,9 @@ export function buildOrdersView(opts: {
       const money = formatMoney(it.amount_minor, it.currency);
       const ref = it.ref ? `…${shortRef(it.ref)}` : `…${shortRef(it.id)}`;
       const cust = it.customer ? htmlSpoiler(it.customer, 48) : "—";
+      const testBadge = it.is_test ? " · <code>TEST</code>" : "";
       lines.push(
-        `<b>${idx + 1}.</b> ${escapeHtml(kind)} · <b>${escapeHtml(money)}</b> · <code>${escapeHtml(safeText(it.status, 20))}</code>`,
+        `<b>${idx + 1}.</b> ${escapeHtml(kind)} · <b>${escapeHtml(money)}</b> · <code>${escapeHtml(safeText(it.status, 20))}</code>${testBadge}`,
         `   ${htmlCode(ref)} · ${cust}`
       );
     });
@@ -310,12 +311,13 @@ export function buildOrderDetailView(opts: {
   const o = opts.order;
   const kind = ORDER_KIND_RU[safeText(o.kind, 20)] ?? safeText(o.kind, 20);
   const lines = [
-    `<b>📦 Карточка заказа</b> · ${escapeHtml(kind)}`,
+    `<b>📦 Карточка заказа</b> · ${escapeHtml(kind)}${o.is_test ? " · <code>TEST</code>" : ""}`,
     `<b>Ref:</b> ${htmlCode(o.ref || o.id, 48)}`,
     `<b>Сумма:</b> <b>${escapeHtml(formatMoney(o.amount_minor, o.currency))}</b>`,
     `<b>Статус:</b> <code>${escapeHtml(safeText(o.status, 24))}</code>`,
     `<b>Клиент:</b> ${o.customer ? htmlSpoiler(o.customer, 60) : "—"}`,
   ];
+  if (o.is_test) lines.push("<b>Режим:</b> <code>TEST (sandbox — не в учёте)</code>");
   if (o.label) lines.push(`<b>Описание:</b> ${htmlSafe(o.label, 120)}`);
   const created = safeIso(o.created_at);
   if (created) lines.push(`<b>Создан:</b> <code>${escapeHtml(created)}</code>`);
@@ -372,8 +374,9 @@ export function buildPendingView(opts: {
     lines.push("");
     slice.forEach((it, idx) => {
       const kind = ORDER_KIND_RU[safeText(it.kind, 20)] ?? safeText(it.kind, 20);
+      const testBadge = it.is_test ? " · <code>TEST</code>" : "";
       lines.push(
-        `<b>${idx + 1}.</b> ${escapeHtml(kind)} · <b>${escapeHtml(formatMoney(it.amount_minor, it.currency))}</b> · <code>${escapeHtml(safeText(it.status, 20))}</code>`,
+        `<b>${idx + 1}.</b> ${escapeHtml(kind)} · <b>${escapeHtml(formatMoney(it.amount_minor, it.currency))}</b> · <code>${escapeHtml(safeText(it.status, 20))}</code>${testBadge}`,
         `   ${htmlCode(`…${shortRef(it.ref || it.id)}`)} · ${it.customer ? htmlSpoiler(it.customer, 48) : "—"}`
       );
     });
@@ -725,7 +728,7 @@ export function buildDisputeView(opts: {
   const d = opts.dispute;
   const dispCode = safeText(d.external_dispute_id || d.id, 64);
   const lines = [
-    `<b>⚖️ Диспут</b> ${htmlCode(dispCode, 64)}`,
+    `<b>⚖️ Диспут</b> ${htmlCode(dispCode, 64)}${d.is_test ? " · <code>TEST</code>" : ""}`,
     `<b>Сумма:</b> <b>${escapeHtml(formatMoney(d.amount_minor, d.currency))}</b>`,
     `<b>Процессор:</b> ${htmlSafe(d.processor, 20)} · <b>Тип:</b> ${htmlSafe(d.kind, 24)}`,
     `<b>Статус:</b> <code>${htmlSafe(d.status, 32)}</code> · <b>Авто-этап:</b> <code>${htmlSafe(d.contest_state, 32)}</code>`,

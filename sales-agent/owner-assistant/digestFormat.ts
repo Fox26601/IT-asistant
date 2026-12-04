@@ -90,6 +90,7 @@ export function formatOrders(title: string, items: OwnerOrderItem[]): string {
   const rows = items.map((it) => {
     const kind = ORDER_KIND_RU[safeText(it.kind, 20)] ?? safeText(it.kind, 20);
     const parts = [
+      it.is_test ? "[TEST]" : "",
       kind,
       formatMoney(it.amount_minor, it.currency),
       safeText(it.status, 20),

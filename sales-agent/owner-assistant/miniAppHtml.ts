@@ -519,7 +519,10 @@ export function renderOwnerMiniAppHtml(): string {
         const card = el("div", { class: "card" }, [
           el("div", { class: "row" }, [
             el("span", { class: "mono", text: o.ref || o.id }),
-            el("span", { class: "badge", text: o.status }),
+            el("div", { class: "row" }, [
+              o.is_test ? el("span", { class: "badge warn", text: "TEST" }) : null,
+              el("span", { class: "badge", text: o.status }),
+            ]),
           ]),
           el("div", { class: "kpi-val", text: fmtMoney(o.amount_minor, o.currency) }),
           el("div", { class: "muted", text: "Клиент: " + (o.customer || "—") }),
@@ -612,7 +615,10 @@ export function renderOwnerMiniAppHtml(): string {
         el("div", { class: "list-item", onclick: () => openOrderDrawer(it.kind, it.id) }, [
           el("div", { class: "row" }, [
             el("strong", { text: it.kind + " · " + fmtMoney(it.amount_minor, it.currency) }),
-            el("span", { class: "badge", text: it.status }),
+            el("div", { class: "row" }, [
+              it.is_test ? el("span", { class: "badge warn", text: "TEST" }) : null,
+              el("span", { class: "badge", text: it.status }),
+            ]),
           ]),
           el("div", { class: "muted", text: (it.customer || "—") + " · " + (it.ref || it.id) }),
         ])

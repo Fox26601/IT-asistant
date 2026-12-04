@@ -103,11 +103,12 @@ function prefix(sev: OwnerEvent["severity"], icon: string): string {
 /** Masked RU card. Every field is passed through safeText; unknown types give a bare marker. */
 export function formatOwnerEvent(ev: OwnerEvent): string {
   const d = ev.data;
+  const testTag = d.is_test ? " [TEST]" : "";
   switch (ev.type) {
     case "payment.paid": {
       const kind = KIND_RU[safeText(d.kind, 20)] ?? KIND_RU.other;
       return join([
-        `${prefix(ev.severity, "💰")} Оплата: ${kind}`,
+        `${prefix(ev.severity, "💰")} Оплата${testTag}: ${kind}`,
         amountLine(d),
         line("Процессор", safeText(d.processor, 20)),
         line("Клиент", safeText(d.customer, 60)),
@@ -120,8 +121,8 @@ export function formatOwnerEvent(ev: OwnerEvent): string {
       const isAuto = Boolean(d.auto_contest);
       return join([
         isAuto
-          ? `${prefix(ev.severity, "🚨")} Шаг 1/6: ${title} открыт (авто-оспаривание)`
-          : `${prefix(ev.severity, "⚠️")} ${title}`,
+          ? `${prefix(ev.severity, "🚨")} Шаг 1/6: ${title}${testTag} открыт (авто-оспаривание)`
+          : `${prefix(ev.severity, "⚠️")} ${title}${testTag}`,
         amountLine(d),
         line("Статус", safeText(d.status, 30)),
         line("Причина", safeText(d.reason, 80)),
@@ -219,14 +220,14 @@ export function formatOwnerEvent(ev: OwnerEvent): string {
       ]);
     case "subscription.payment_failed":
       return join([
-        `${prefix(ev.severity, "⚠️")} Не прошёл платёж по подписке`,
+        `${prefix(ev.severity, "⚠️")} Не прошёл платёж по подписке${testTag}`,
         line("Клиент", safeText(d.customer, 60)),
         line("Подписка", shortRef(d.sub_ref)),
         line("Процессор", safeText(d.processor, 20)),
       ]);
     case "subscription.cancelled":
       return join([
-        `${prefix(ev.severity, "ℹ️")} Подписка отменена`,
+        `${prefix(ev.severity, "ℹ️")} Подписка отменена${testTag}`,
         line("Клиент", safeText(d.customer, 60)),
         line("Подписка", shortRef(d.sub_ref)),
         line("Причина", safeText(d.reason, 40)),

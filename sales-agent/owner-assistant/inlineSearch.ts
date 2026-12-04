@@ -54,10 +54,12 @@ function matchesQuery(q: string, ...fields: Array<string | undefined>): boolean 
 function formatInlineOrderResult(item: OwnerOrderItem, assistantEnabled: boolean): InlineQueryResultArticle {
   const ref = item.ref || item.id;
   const money = formatMoney(item.amount_minor, item.currency);
-  const title = `${item.kind.toUpperCase()} · ${money} · …${shortRef(ref, 8)}`;
-  const description = `${item.status}${item.customer ? ` · ${item.customer}` : ""}`;
+  const testPrefix = item.is_test ? "[TEST] " : "";
+  const testBadge = item.is_test ? " · <code>TEST</code>" : "";
+  const title = `${testPrefix}${item.kind.toUpperCase()} · ${money} · …${shortRef(ref, 8)}`;
+  const description = `${testPrefix}${item.status}${item.customer ? ` · ${item.customer}` : ""}`;
   const text = [
-    `<b>📦 ${escapeHtml(item.kind)}</b> · <b>${escapeHtml(money)}</b> · <code>${htmlSafe(item.status, 24)}</code>`,
+    `<b>📦 ${escapeHtml(item.kind)}</b> · <b>${escapeHtml(money)}</b> · <code>${htmlSafe(item.status, 24)}</code>${testBadge}`,
     `<b>Ref:</b> ${htmlCode(ref, 48)}`,
     `<b>Клиент:</b> ${item.customer ? htmlSpoiler(item.customer, 60) : "—"}`,
     item.label ? `<b>Детали:</b> ${htmlSafe(item.label, 120)}` : "",
@@ -88,8 +90,10 @@ function formatInlineOrderResult(item: OwnerOrderItem, assistantEnabled: boolean
 function formatInlineDisputeResult(d: OwnerDisputeStatus): InlineQueryResultArticle {
   const dispId = d.external_dispute_id || d.id;
   const money = formatMoney(d.amount_minor, d.currency);
+  const testPrefix = d.is_test ? "[TEST] " : "";
+  const testBadge = d.is_test ? " · <code>TEST</code>" : "";
   const text = [
-    `<b>⚖️ Диспут</b> ${htmlCode(dispId, 48)}`,
+    `<b>⚖️ Диспут</b> ${htmlCode(dispId, 48)}${testBadge}`,
     `<b>Сумма:</b> <b>${escapeHtml(money)}</b> · <code>${htmlSafe(d.status, 24)}</code>`,
     `<b>Авто-этап:</b> <code>${htmlSafe(d.contest_state, 24)}</code>`,
     d.customer ? `<b>Клиент:</b> ${htmlSpoiler(d.customer, 60)}` : "",
@@ -100,8 +104,8 @@ function formatInlineDisputeResult(d: OwnerDisputeStatus): InlineQueryResultArti
   return {
     type: "article",
     id: `dsp:${d.id}`.slice(0, 64),
-    title: `⚖️ Диспут ${dispId} · ${money}`,
-    description: `${d.status} · ${d.contest_state}`,
+    title: `${testPrefix}⚖️ Диспут ${dispId} · ${money}`,
+    description: `${testPrefix}${d.status} · ${d.contest_state}`,
     input_message_content: {
       message_text: text,
       parse_mode: "HTML",
