@@ -745,6 +745,28 @@ export type CreatorList = {
   actions_enabled: boolean;
 };
 
+/** Webcam / personal booking practice row (HF P2 GET detail + menu saves). */
+export type BookingPracticeAudience = "any" | "men" | "women";
+
+export type CreatorBookingPractice = {
+  id?: string;
+  title: string;
+  description?: string;
+  price_minor: number;
+  active: boolean;
+  offer_on_request?: boolean;
+  buyer_audience?: BookingPracticeAudience;
+};
+
+/** Live tip-menu row (max 40 on save). */
+export type CreatorTipMenuItem = {
+  id?: string;
+  label: string;
+  price_minor: number;
+  active: boolean;
+  sort_order?: number;
+};
+
 /** Full creator cabinet DTO from HF GET /api/owner/creators/{id} (P0 read card). */
 export type CreatorCabinetDetail = {
   id: string;
@@ -784,10 +806,15 @@ export type CreatorCabinetDetail = {
   webcam_booking_price_minor?: number;
   webcam_practices_count?: number;
   personal_practices_count?: number;
+  webcam_boundaries?: string;
+  webcam_practices?: CreatorBookingPractice[];
+  personal_boundaries?: string;
+  personal_practices?: CreatorBookingPractice[];
   personal_customs_count?: number;
   group_optin?: boolean;
   live_room_slug?: string;
   tip_menu_count?: number;
+  tip_menu?: CreatorTipMenuItem[];
   admission_fiat_minor?: number;
   admission_token_minor?: number;
   payout_wallet_masked?: string;
@@ -820,6 +847,64 @@ function asRecord(v: unknown): Record<string, unknown> | undefined {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
 }
 
+function normalizeAudience(raw: unknown): BookingPracticeAudience {
+  return raw === "men" || raw === "women" ? raw : "any";
+}
+
+/** Normalize HF practice rows (webcam / personal) into the flat Mini App shape. */
+export function normalizeBookingPractices(raw: unknown): CreatorBookingPractice[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: CreatorBookingPractice[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const o = item as Record<string, unknown>;
+    const title = asOptionalString(o.title) ?? "";
+    const priceMinor =
+      asOptionalNumber(o.price_minor) ??
+      (asOptionalNumber(o.priceMinor) != null
+        ? asOptionalNumber(o.priceMinor)
+        : asOptionalNumber(o.price) != null
+          ? Math.round((asOptionalNumber(o.price) as number) * 100)
+          : 0);
+    out.push({
+      id: asOptionalString(o.id),
+      title,
+      description: asOptionalString(o.description) ?? "",
+      price_minor: priceMinor ?? 0,
+      active: o.active !== false,
+      offer_on_request:
+        o.offer_on_request === true ||
+        o.offerOnRequestOnly === true ||
+        o.offer_on_request_only === true,
+      buyer_audience: normalizeAudience(o.buyer_audience ?? o.buyerAudience),
+    });
+  }
+  return out;
+}
+
+/** Normalize HF tip-menu items into the flat Mini App shape. */
+export function normalizeTipMenuItems(raw: unknown): CreatorTipMenuItem[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: CreatorTipMenuItem[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const o = item as Record<string, unknown>;
+    const label = asOptionalString(o.label) ?? asOptionalString(o.title) ?? "";
+    const priceMinor =
+      asOptionalNumber(o.price_minor) ??
+      asOptionalNumber(o.priceMinor) ??
+      0;
+    out.push({
+      id: asOptionalString(o.id),
+      label,
+      price_minor: priceMinor ?? 0,
+      active: o.active !== false,
+      sort_order: asOptionalNumber(o.sort_order) ?? asOptionalNumber(o.sortOrder),
+    });
+  }
+  return out;
+}
+
 /**
  * HF GET detail nests profile/media/webcam/live/customs/wallet.
  * Mini App + tests use a flat cabinet DTO; flatten nested blocks when present.
@@ -847,6 +932,11 @@ export function flattenCreatorCabinetRaw(
     }
   }
   const groupOptInCount = asOptionalNumber(customs.group_optin_active);
+  const webcamPractices = normalizeBookingPractices(raw.webcam_practices ?? webcam.practices);
+  const personalPractices = normalizeBookingPractices(
+    raw.personal_practices ?? webcam.personal_practices
+  );
+  const tipMenu = normalizeTipMenuItems(raw.tip_menu ?? live.tip_menu ?? live.tip_menu_items);
   return {
     ...raw,
     tagline: raw.tagline ?? profile.tagline,
@@ -869,16 +959,32 @@ export function flattenCreatorCabinetRaw(
     webcam_booking_enabled: raw.webcam_booking_enabled ?? webcam.enabled,
     webcam_booking_price_minor: raw.webcam_booking_price_minor ?? webcam.base_price_minor,
     webcam_practices_count:
-      raw.webcam_practices_count ?? webcam.practices_active ?? webcam.practices_total,
+      raw.webcam_practices_count ??
+      webcam.practices_active ??
+      webcam.practices_total ??
+      (webcamPractices ? webcamPractices.filter((p) => p.active).length : undefined),
     personal_practices_count:
-      raw.personal_practices_count ?? webcam.personal_practices_active ?? webcam.personal_practices_total,
+      raw.personal_practices_count ??
+      webcam.personal_practices_active ??
+      webcam.personal_practices_total ??
+      (personalPractices ? personalPractices.filter((p) => p.active).length : undefined),
+    webcam_boundaries: raw.webcam_boundaries ?? webcam.boundaries,
+    ...(webcamPractices ? { webcam_practices: webcamPractices } : {}),
+    personal_boundaries:
+      raw.personal_boundaries ?? webcam.personal_boundaries ?? webcam.personal_practices_boundaries,
+    ...(personalPractices ? { personal_practices: personalPractices } : {}),
     personal_customs_count:
       raw.personal_customs_count ?? customs.personal_active ?? customs.personal_total,
     group_optin:
       raw.group_optin ??
       (groupOptInCount !== undefined ? groupOptInCount > 0 : undefined),
     live_room_slug: raw.live_room_slug ?? live.room_slug,
-    tip_menu_count: raw.tip_menu_count ?? live.tip_menu_active ?? live.tip_menu_total,
+    tip_menu_count:
+      raw.tip_menu_count ??
+      live.tip_menu_active ??
+      live.tip_menu_total ??
+      (tipMenu ? tipMenu.filter((t) => t.active).length : undefined),
+    ...(tipMenu ? { tip_menu: tipMenu } : {}),
     admission_fiat_minor: raw.admission_fiat_minor ?? live.admission_fiat_minor,
     admission_token_minor: raw.admission_token_minor ?? live.admission_token_minor,
     payout_wallet_masked: raw.payout_wallet_masked ?? wallet.address_masked,
@@ -975,10 +1081,15 @@ export function normalizeCreatorCabinetDetail(
     webcam_booking_price_minor: asOptionalNumber(flat.webcam_booking_price_minor),
     webcam_practices_count: asOptionalNumber(flat.webcam_practices_count),
     personal_practices_count: asOptionalNumber(flat.personal_practices_count),
+    webcam_boundaries: asOptionalString(flat.webcam_boundaries) ?? "",
+    webcam_practices: normalizeBookingPractices(flat.webcam_practices) ?? [],
+    personal_boundaries: asOptionalString(flat.personal_boundaries) ?? "",
+    personal_practices: normalizeBookingPractices(flat.personal_practices) ?? [],
     personal_customs_count: asOptionalNumber(flat.personal_customs_count),
     group_optin: asOptionalBool(flat.group_optin),
     live_room_slug: asOptionalString(flat.live_room_slug),
     tip_menu_count: asOptionalNumber(flat.tip_menu_count),
+    tip_menu: normalizeTipMenuItems(flat.tip_menu) ?? [],
     admission_fiat_minor: asOptionalNumber(flat.admission_fiat_minor),
     admission_token_minor: asOptionalNumber(flat.admission_token_minor),
     payout_wallet_masked: asOptionalString(flat.payout_wallet_masked),

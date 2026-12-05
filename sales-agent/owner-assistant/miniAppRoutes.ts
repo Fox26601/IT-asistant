@@ -59,6 +59,11 @@ const ALLOWED_MINIAPP_ACTIONS: ReadonlySet<string> = new Set([
   "creator.reject",
   "creator.profile.patch",
   "creator.profile.set_sort_order",
+  "creator.webcam.set_enabled",
+  "creator.webcam.set_base_price",
+  "creator.webcam.save_menu",
+  "creator.booking.save_personal_menu",
+  "creator.live.save_tip_menu",
   "dispute.stop_auto",
   "support.reply_chat",
 ]);
