@@ -240,6 +240,24 @@ export function renderOwnerMiniAppHtml(): string {
       justify-content: flex-end;
       background: var(--bg);
     }
+    .menu-row {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: var(--bg2);
+    }
+    .menu-row-title { font-weight: 600; font-size: 14px; }
+    .check-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 14px;
+      align-items: center;
+      font-size: 13px;
+    }
+    .check-row label { display: flex; align-items: center; gap: 6px; }
     select.field-input {
       width: 100%;
       border: 1px solid var(--border);
@@ -330,9 +348,14 @@ export function renderOwnerMiniAppHtml(): string {
     loading: false,
     hubCreatorId: deepCreator || "",
     hubSection: deepSection,
+    hubSubView: "",
     hubDetail: null,
     sheetOpen: false,
   };
+
+  const PRACTICE_MAX = 40;
+  const TIP_MENU_MAX = 40;
+  const AUDIENCE_LABELS = { any: "Любая", men: "Мужчины", women: "Женщины" };
 
   const mainEl = document.getElementById("app-main");
   const drawerEl = document.getElementById("detail-drawer");
@@ -432,6 +455,56 @@ export function renderOwnerMiniAppHtml(): string {
     });
   }
 
+  /** C2 typed gate: type expected token (e.g. @slug) before confirm. */
+  function typedConfirmDialog(message, expectedToken) {
+    const expected = String(expectedToken || "").trim();
+    return new Promise((resolve) => {
+      openSheet((box) => {
+        box.appendChild(
+          el("div", { class: "sheet-head" }, [
+            el("strong", { text: "Подтверждение" }),
+            el("button", {
+              class: "btn secondary",
+              text: "✕",
+              onclick: () => { closeSheet(); resolve(false); },
+            }),
+          ])
+        );
+        const body = el("div", { class: "sheet-body" }, [
+          el("div", { text: message }),
+          el("div", { class: "field-label", text: "Введи " + expected + " для подтверждения" }),
+        ]);
+        const input = el("input", { type: "text", autocomplete: "off", placeholder: expected });
+        body.appendChild(input);
+        box.appendChild(body);
+        const confirmBtn = el("button", {
+          class: "btn danger",
+          text: "Да, подтверждаю",
+          disabled: "disabled",
+          onclick: () => {
+            if (input.value.trim() !== expected) return;
+            closeSheet();
+            resolve(true);
+          },
+        });
+        input.addEventListener("input", () => {
+          if (input.value.trim() === expected) confirmBtn.removeAttribute("disabled");
+          else confirmBtn.setAttribute("disabled", "disabled");
+        });
+        box.appendChild(
+          el("div", { class: "sheet-footer" }, [
+            el("button", {
+              class: "btn secondary",
+              text: "Отмена",
+              onclick: () => { closeSheet(); resolve(false); },
+            }),
+            confirmBtn,
+          ])
+        );
+      });
+    });
+  }
+
   function notifyAlert(message) {
     if (tg && typeof tg.showAlert === "function") {
       try { tg.showAlert(message); return; } catch {}
@@ -445,6 +518,13 @@ export function renderOwnerMiniAppHtml(): string {
       if (state.sheetOpen) {
         tg.BackButton.show();
         tg.BackButton.onClick(closeSheet);
+      } else if (drawerEl.classList.contains("open") && state.hubSubView) {
+        tg.BackButton.show();
+        tg.BackButton.onClick(() => {
+          state.hubSubView = "";
+          if (state.hubDetail) paintCreatorHub(state.hubDetail);
+          else closeDrawer();
+        });
       } else if (drawerEl.classList.contains("open")) {
         tg.BackButton.show();
         tg.BackButton.onClick(closeDrawer);
@@ -480,8 +560,85 @@ export function renderOwnerMiniAppHtml(): string {
     drawerEl.classList.remove("open");
     drawerEl.innerHTML = "";
     state.hubCreatorId = "";
+    state.hubSubView = "";
     state.hubDetail = null;
     syncBackButton();
+  }
+
+  function usdFromMinor(minor) {
+    const n = Number(minor) || 0;
+    return (n / 100).toFixed(2).replace(/\\.00$/, "");
+  }
+
+  function minorFromUsd(raw) {
+    const n = Number(String(raw ?? "").replace(",", "."));
+    if (!Number.isFinite(n) || n < 0) return null;
+    return Math.round(n * 100);
+  }
+
+  function clonePractices(list) {
+    return (Array.isArray(list) ? list : []).map((p, i) => ({
+      _key: "p-" + i + "-" + Date.now().toString(36),
+      id: p.id || "",
+      title: p.title || "",
+      description: p.description || "",
+      price_usd: usdFromMinor(p.price_minor),
+      active: p.active !== false,
+      offer_on_request: Boolean(p.offer_on_request),
+      buyer_audience: p.buyer_audience === "men" || p.buyer_audience === "women" ? p.buyer_audience : "any",
+    }));
+  }
+
+  function emptyPractice() {
+    return {
+      _key: "p-new-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      id: "",
+      title: "",
+      description: "",
+      price_usd: "",
+      active: true,
+      offer_on_request: false,
+      buyer_audience: "any",
+    };
+  }
+
+  function cloneTipItems(list) {
+    return (Array.isArray(list) ? list : []).map((t, i) => ({
+      _key: "t-" + i + "-" + Date.now().toString(36),
+      id: t.id || "",
+      label: t.label || "",
+      price_usd: usdFromMinor(t.price_minor),
+      active: t.active !== false,
+      sort_order: t.sort_order != null ? Number(t.sort_order) : i,
+    }));
+  }
+
+  function emptyTipItem(sortOrder) {
+    return {
+      _key: "t-new-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      id: "",
+      label: "",
+      price_usd: "",
+      active: true,
+      sort_order: sortOrder || 0,
+    };
+  }
+
+  async function runCreatorAction(c, action, payload, confirmText, section) {
+    const done = await runAction(
+      {
+        action: action,
+        object_type: "creator_profile",
+        object_id: c.id,
+        payload: { ...payload, expected_version: Number(c.version) || 0 },
+      },
+      confirmText,
+      { alreadyConfirmed: true }
+    );
+    if (!done) return null;
+    closeSheet();
+    await openCreatorHub(c.id, section || state.hubSection);
+    return done;
   }
 
   function openDrawer(renderFn) {
@@ -1448,13 +1605,654 @@ export function renderOwnerMiniAppHtml(): string {
     return card;
   }
 
+  async function toggleWebcamEnabled(c, enabled) {
+    const flags = (state.boot && state.boot.flags) || {};
+    if (!(flags.assistant_enabled && c.actions_enabled)) {
+      notifyAlert("Запись выключена.");
+      return;
+    }
+    try {
+      let ok = false;
+      if (enabled) {
+        ok = await confirmDialog("Включить приём брони webcam для @" + c.slug + "?");
+      } else {
+        ok = await typedConfirmDialog(
+          "Новые брони webcam не принимаются.\\nВыключить приём для @" + c.slug + "?",
+          "@" + c.slug
+        );
+      }
+      if (!ok) return;
+      await runCreatorAction(
+        c,
+        "creator.webcam.set_enabled",
+        { enabled: Boolean(enabled) },
+        enabled ? "Включить приём?" : "Выключить приём?",
+        "booking"
+      );
+    } catch (e) {
+      notifyAlert(e.message || "Не удалось изменить приём.");
+    }
+  }
+
+  function openWebcamPriceSheet(c) {
+    const draft = { price_usd: usdFromMinor(c.webcam_booking_price_minor || 0) || "100" };
+    openSheet((box) => {
+      box.appendChild(
+        el("div", { class: "sheet-head" }, [
+          el("strong", { text: "База цены · @" + c.slug }),
+          el("button", { class: "btn secondary", text: "✕", onclick: closeSheet }),
+        ])
+      );
+      const body = el("div", { class: "sheet-body" });
+      body.appendChild(el("div", { class: "field-label", text: "Цена за 10 мин ($)" }));
+      const input = el("input", {
+        type: "number",
+        min: "1",
+        max: "5000",
+        step: "0.01",
+        value: draft.price_usd,
+        oninput: (e) => { draft.price_usd = e.target.value; },
+      });
+      body.appendChild(input);
+      body.appendChild(el("div", { class: "muted", text: "Минимум $1 · база × (минуты / 10) + практики." }));
+      box.appendChild(body);
+      box.appendChild(
+        el("div", { class: "sheet-footer" }, [
+          el("button", { class: "btn secondary", text: "Отмена", onclick: closeSheet }),
+          el("button", {
+            class: "btn",
+            text: "Сохранить",
+            onclick: async () => {
+              const minor = minorFromUsd(draft.price_usd);
+              if (minor == null || minor < 100) {
+                notifyAlert("Укажи цену не меньше $1.");
+                return;
+              }
+              const confirmText =
+                "Сохранить базу @" + c.slug + ": " + fmtUsdFromMinor(c.webcam_booking_price_minor) +
+                " → $" + (minor / 100).toFixed(2) + " / 10м?";
+              try {
+                const ok = await confirmDialog(confirmText);
+                if (!ok) return;
+                await runCreatorAction(
+                  c,
+                  "creator.webcam.set_base_price",
+                  { base_price_minor: minor },
+                  confirmText,
+                  "booking"
+                );
+              } catch (e) {
+                notifyAlert(e.message || "Не удалось сохранить цену.");
+              }
+            },
+          }),
+        ])
+      );
+    });
+  }
+
+  function openPracticeRowSheet(row, onDone) {
+    const draft = {
+      title: row.title || "",
+      description: row.description || "",
+      price_usd: row.price_usd || "",
+      active: row.active !== false,
+      offer_on_request: Boolean(row.offer_on_request),
+      buyer_audience: row.buyer_audience === "men" || row.buyer_audience === "women" ? row.buyer_audience : "any",
+    };
+    openSheet((box) => {
+      box.appendChild(
+        el("div", { class: "sheet-head" }, [
+          el("strong", { text: "Практика" }),
+          el("button", { class: "btn secondary", text: "✕", onclick: closeSheet }),
+        ])
+      );
+      const body = el("div", { class: "sheet-body" });
+      const field = (label, key, opts) => {
+        if (opts && opts.kind === "check") {
+          const lab = el("label", { class: "check-row" });
+          const cb = el("input", { type: "checkbox" });
+          cb.checked = Boolean(draft[key]);
+          cb.addEventListener("change", () => { draft[key] = cb.checked; });
+          lab.appendChild(cb);
+          lab.appendChild(document.createTextNode(" " + label));
+          body.appendChild(lab);
+          return;
+        }
+        body.appendChild(el("div", { class: "field-label", text: label }));
+        if (opts && opts.kind === "select") {
+          const sel = el("select", { class: "field-input" });
+          (opts.options || []).forEach((o) => {
+            const opt = document.createElement("option");
+            opt.value = o.value;
+            opt.textContent = o.label;
+            if (o.value === draft[key]) opt.selected = true;
+            sel.appendChild(opt);
+          });
+          sel.addEventListener("change", () => { draft[key] = sel.value; });
+          body.appendChild(sel);
+          return;
+        }
+        const node = (opts && opts.multiline)
+          ? el("textarea", { rows: String((opts && opts.rows) || 3) })
+          : el("input", { type: (opts && opts.type) || "text" });
+        if (opts && opts.maxLength) node.setAttribute("maxlength", String(opts.maxLength));
+        if (opts && opts.type === "number") {
+          node.setAttribute("min", "1");
+          node.setAttribute("step", "0.01");
+        }
+        node.value = String(draft[key] ?? "");
+        node.addEventListener("input", (e) => { draft[key] = e.target.value; });
+        body.appendChild(node);
+      };
+      field("Название", "title", { maxLength: 200 });
+      field("Описание", "description", { multiline: true, rows: 3, maxLength: 500 });
+      field("Цена ($)", "price_usd", { type: "number" });
+      field("Аудитория", "buyer_audience", {
+        kind: "select",
+        options: [
+          { value: "any", label: "Любая" },
+          { value: "men", label: "Мужчины" },
+          { value: "women", label: "Женщины" },
+        ],
+      });
+      field("По запросу", "offer_on_request", { kind: "check" });
+      field("Активна", "active", { kind: "check" });
+      box.appendChild(body);
+      box.appendChild(
+        el("div", { class: "sheet-footer" }, [
+          el("button", { class: "btn secondary", text: "Отмена", onclick: closeSheet }),
+          el("button", {
+            class: "btn",
+            text: "Готово",
+            onclick: () => {
+              const title = String(draft.title || "").trim();
+              const minor = minorFromUsd(draft.price_usd);
+              if (title && (minor == null || minor < 100)) {
+                notifyAlert("Цена практики не меньше $1.");
+                return;
+              }
+              closeSheet();
+              onDone({
+                ...row,
+                title: title,
+                description: String(draft.description || "").trim(),
+                price_usd: draft.price_usd,
+                active: Boolean(draft.active),
+                offer_on_request: Boolean(draft.offer_on_request),
+                buyer_audience: draft.buyer_audience,
+              });
+            },
+          }),
+        ])
+      );
+    });
+  }
+
+  function openTipRowSheet(row, onDone) {
+    const draft = {
+      label: row.label || "",
+      price_usd: row.price_usd || "",
+      active: row.active !== false,
+    };
+    openSheet((box) => {
+      box.appendChild(
+        el("div", { class: "sheet-head" }, [
+          el("strong", { text: "Пункт tip-menu" }),
+          el("button", { class: "btn secondary", text: "✕", onclick: closeSheet }),
+        ])
+      );
+      const body = el("div", { class: "sheet-body" });
+      body.appendChild(el("div", { class: "field-label", text: "Название" }));
+      body.appendChild(el("input", {
+        type: "text",
+        maxlength: "120",
+        value: draft.label,
+        oninput: (e) => { draft.label = e.target.value; },
+      }));
+      body.appendChild(el("div", { class: "field-label", text: "Цена ($)" }));
+      body.appendChild(el("input", {
+        type: "number",
+        min: "1",
+        step: "0.01",
+        value: draft.price_usd,
+        oninput: (e) => { draft.price_usd = e.target.value; },
+      }));
+      const activeLab = el("label", { class: "check-row" });
+      const activeCb = el("input", { type: "checkbox" });
+      activeCb.checked = draft.active;
+      activeCb.addEventListener("change", () => { draft.active = activeCb.checked; });
+      activeLab.appendChild(activeCb);
+      activeLab.appendChild(document.createTextNode(" Активен"));
+      body.appendChild(activeLab);
+      box.appendChild(body);
+      box.appendChild(
+        el("div", { class: "sheet-footer" }, [
+          el("button", { class: "btn secondary", text: "Отмена", onclick: closeSheet }),
+          el("button", {
+            class: "btn",
+            text: "Готово",
+            onclick: () => {
+              const label = String(draft.label || "").trim();
+              const minor = minorFromUsd(draft.price_usd);
+              if (label && (minor == null || minor < 100)) {
+                notifyAlert("Цена пункта не меньше $1.");
+                return;
+              }
+              closeSheet();
+              onDone({
+                ...row,
+                label: label,
+                price_usd: draft.price_usd,
+                active: Boolean(draft.active),
+              });
+            },
+          }),
+        ])
+      );
+    });
+  }
+
+  function practicesPayload(rows) {
+    return rows
+      .map((r) => {
+        const title = String(r.title || "").trim();
+        if (!title) return null;
+        const minor = minorFromUsd(r.price_usd);
+        return {
+          id: r.id || undefined,
+          title: title,
+          description: String(r.description || "").trim(),
+          price_minor: minor == null ? 0 : minor,
+          active: r.active !== false,
+          offer_on_request: Boolean(r.offer_on_request),
+          buyer_audience: r.buyer_audience === "men" || r.buyer_audience === "women" ? r.buyer_audience : "any",
+        };
+      })
+      .filter(Boolean);
+  }
+
+  function tipMenuPayload(rows) {
+    return rows
+      .map((r, i) => {
+        const label = String(r.label || "").trim();
+        if (!label) return null;
+        const minor = minorFromUsd(r.price_usd);
+        return {
+          id: r.id || undefined,
+          label: label,
+          price_minor: minor == null ? 0 : minor,
+          active: r.active !== false,
+          sort_order: i,
+        };
+      })
+      .filter(Boolean);
+  }
+
+  function renderPracticeMenuEditor(c, kind) {
+    const isWebcam = kind === "webcam";
+    const action = isWebcam ? "creator.webcam.save_menu" : "creator.booking.save_personal_menu";
+    const title = isWebcam ? "Меню webcam" : "Личные практики";
+    const draft = {
+      boundaries: isWebcam ? (c.webcam_boundaries || "") : (c.personal_boundaries || ""),
+      rows: clonePractices(isWebcam ? c.webcam_practices : c.personal_practices),
+    };
+    if (!draft.rows.length) draft.rows.push(emptyPractice());
+
+    const wrap = el("div", { style: "display:flex;flex-direction:column;gap:12px" });
+    wrap.appendChild(
+      el("div", { class: "row" }, [
+        el("button", {
+          class: "btn secondary",
+          text: "← Бронь",
+          onclick: () => {
+            state.hubSubView = "";
+            paintCreatorHub(c);
+          },
+        }),
+        el("strong", { text: title + " · @" + c.slug }),
+      ])
+    );
+
+    const card = el("div", { class: "card" });
+    card.appendChild(el("div", { class: "field-label", text: "Границы / hard limits" }));
+    const boundaries = el("textarea", {
+      rows: "3",
+      maxlength: "2000",
+      value: draft.boundaries,
+      oninput: (e) => { draft.boundaries = e.target.value; },
+    });
+    card.appendChild(boundaries);
+    card.appendChild(el("div", { class: "muted", text: "Что ассистент должен отказать. Макс. 2000 символов." }));
+
+    const list = el("div", { style: "display:flex;flex-direction:column;gap:8px;margin-top:10px" });
+    const paintRows = () => {
+      list.innerHTML = "";
+      draft.rows.forEach((row, idx) => {
+        const rowEl = el("div", { class: "menu-row" }, [
+          el("div", { class: "menu-row-title", text: (row.title || "Без названия") + (row.active === false ? " · выкл" : "") }),
+          el("div", {
+            class: "muted",
+            text:
+              (row.price_usd ? "$" + row.price_usd : "—") +
+              " · " + (AUDIENCE_LABELS[row.buyer_audience] || "Любая") +
+              (row.offer_on_request ? " · по запросу" : ""),
+          }),
+          el("div", { class: "row" }, [
+            el("button", {
+              class: "btn secondary",
+              text: "Править",
+              onclick: () => openPracticeRowSheet(row, (next) => {
+                draft.rows[idx] = next;
+                paintRows();
+              }),
+            }),
+            el("button", {
+              class: "btn danger",
+              text: "Удалить",
+              onclick: () => {
+                draft.rows = draft.rows.filter((_, i) => i !== idx);
+                if (!draft.rows.length) draft.rows.push(emptyPractice());
+                paintRows();
+              },
+            }),
+          ]),
+        ]);
+        list.appendChild(rowEl);
+      });
+    };
+    paintRows();
+    card.appendChild(list);
+
+    const actions = el("div", { class: "row", style: "margin-top:10px;flex-wrap:wrap;gap:6px" });
+    actions.appendChild(
+      el("button", {
+        class: "btn secondary",
+        text: "Добавить",
+        onclick: () => {
+          if (draft.rows.length >= PRACTICE_MAX) {
+            notifyAlert("Максимум " + PRACTICE_MAX + " практик.");
+            return;
+          }
+          draft.rows.push(emptyPractice());
+          paintRows();
+        },
+      })
+    );
+    const flags = (state.boot && state.boot.flags) || {};
+    const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
+    if (canEdit) {
+      actions.appendChild(
+        el("button", {
+          class: "btn",
+          text: "Сохранить меню",
+          onclick: async () => {
+            const practices = practicesPayload(draft.rows);
+            for (const p of practices) {
+              if (p.price_minor < 100) {
+                notifyAlert("У «" + p.title + "» цена меньше $1.");
+                return;
+              }
+            }
+            const confirmText =
+              "Сохранить " + title.toLowerCase() + " @" + c.slug + "?\\nПрактик: " + practices.length;
+            try {
+              const ok = await confirmDialog(confirmText);
+              if (!ok) return;
+              await runCreatorAction(
+                c,
+                action,
+                { boundaries: String(draft.boundaries || "").trim(), practices: practices },
+                confirmText,
+                "booking"
+              );
+              state.hubSubView = "";
+            } catch (e) {
+              notifyAlert(e.message || "Не удалось сохранить меню.");
+            }
+          },
+        })
+      );
+    } else {
+      actions.appendChild(el("span", { class: "muted", text: "Запись выключена" }));
+    }
+    card.appendChild(actions);
+    wrap.appendChild(card);
+    return wrap;
+  }
+
+  function renderTipMenuEditor(c) {
+    const draft = { rows: cloneTipItems(c.tip_menu) };
+    if (!draft.rows.length) draft.rows.push(emptyTipItem(0));
+    const wrap = el("div", { style: "display:flex;flex-direction:column;gap:12px" });
+    wrap.appendChild(
+      el("div", { class: "row" }, [
+        el("button", {
+          class: "btn secondary",
+          text: "← Лайв",
+          onclick: () => {
+            state.hubSubView = "";
+            paintCreatorHub(c);
+          },
+        }),
+        el("strong", { text: "Tip-menu · @" + c.slug }),
+      ])
+    );
+    if (c.live_room_slug) {
+      wrap.appendChild(el("div", { class: "muted", text: "Комната: " + c.live_room_slug + " (read-only)" }));
+    }
+    const card = el("div", { class: "card" });
+    const list = el("div", { style: "display:flex;flex-direction:column;gap:8px" });
+    const paintRows = () => {
+      list.innerHTML = "";
+      draft.rows.forEach((row, idx) => {
+        list.appendChild(
+          el("div", { class: "menu-row" }, [
+            el("div", {
+              class: "menu-row-title",
+              text: (row.label || "Без названия") + (row.active === false ? " · выкл" : ""),
+            }),
+            el("div", { class: "muted", text: row.price_usd ? "$" + row.price_usd : "—" }),
+            el("div", { class: "row" }, [
+              el("button", {
+                class: "btn secondary",
+                text: "Править",
+                onclick: () => openTipRowSheet(row, (next) => {
+                  draft.rows[idx] = next;
+                  paintRows();
+                }),
+              }),
+              el("button", {
+                class: "btn danger",
+                text: "Удалить",
+                onclick: () => {
+                  draft.rows = draft.rows.filter((_, i) => i !== idx);
+                  if (!draft.rows.length) draft.rows.push(emptyTipItem(0));
+                  paintRows();
+                },
+              }),
+            ]),
+          ])
+        );
+      });
+    };
+    paintRows();
+    card.appendChild(list);
+    const actions = el("div", { class: "row", style: "margin-top:10px;flex-wrap:wrap;gap:6px" });
+    actions.appendChild(
+      el("button", {
+        class: "btn secondary",
+        text: "Добавить",
+        onclick: () => {
+          if (draft.rows.length >= TIP_MENU_MAX) {
+            notifyAlert("Максимум " + TIP_MENU_MAX + " пунктов.");
+            return;
+          }
+          draft.rows.push(emptyTipItem(draft.rows.length));
+          paintRows();
+        },
+      })
+    );
+    const flags = (state.boot && state.boot.flags) || {};
+    const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
+    if (canEdit) {
+      actions.appendChild(
+        el("button", {
+          class: "btn",
+          text: "Сохранить меню",
+          onclick: async () => {
+            const items = tipMenuPayload(draft.rows);
+            if (items.length > TIP_MENU_MAX) {
+              notifyAlert("Максимум " + TIP_MENU_MAX + " пунктов.");
+              return;
+            }
+            for (const it of items) {
+              if (it.price_minor < 100) {
+                notifyAlert("У «" + it.label + "» цена меньше $1.");
+                return;
+              }
+            }
+            const confirmText =
+              "Сохранить tip-menu @" + c.slug + "?\\nПунктов: " + items.length;
+            try {
+              const ok = await confirmDialog(confirmText);
+              if (!ok) return;
+              await runCreatorAction(
+                c,
+                "creator.live.save_tip_menu",
+                { items: items },
+                confirmText,
+                "live"
+              );
+              state.hubSubView = "";
+            } catch (e) {
+              notifyAlert(e.message || "Не удалось сохранить tip-menu.");
+            }
+          },
+        })
+      );
+    } else {
+      actions.appendChild(el("span", { class: "muted", text: "Запись выключена" }));
+    }
+    card.appendChild(actions);
+    card.appendChild(el("div", { class: "muted", text: "Admission (вход) — в следующей фазе (P4)." }));
+    wrap.appendChild(card);
+    return wrap;
+  }
+
+  function renderHubBooking(c) {
+    if (!c.detail_available) return renderHubStub("Бронь");
+    if (state.hubSubView === "webcam_menu") return renderPracticeMenuEditor(c, "webcam");
+    if (state.hubSubView === "personal_menu") return renderPracticeMenuEditor(c, "personal");
+    const flags = (state.boot && state.boot.flags) || {};
+    const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
+    const camOn = c.webcam_booking_enabled === true;
+    const wrap = el("div", { style: "display:flex;flex-direction:column;gap:12px" });
+    const head = el("div", { class: "card" }, [
+      el("div", { class: "row" }, [
+        el("strong", { text: "Бронь" }),
+        el("span", {
+          class: "badge " + (camOn ? "ok" : "warn"),
+          text: camOn ? "Webcam ON" : "Webcam OFF",
+        }),
+      ]),
+      el("div", {
+        class: "muted",
+        text:
+          "База " + fmtUsdFromMinor(c.webcam_booking_price_minor) + "/10м · webcam " +
+          (c.webcam_practices_count != null ? c.webcam_practices_count : (c.webcam_practices || []).length) +
+          " · личные " +
+          (c.personal_practices_count != null ? c.personal_practices_count : (c.personal_practices || []).length),
+      }),
+    ]);
+    wrap.appendChild(head);
+
+    const actions = el("div", { class: "card" }, [el("strong", { text: "Действия" })]);
+    const row = el("div", { class: "row", style: "flex-wrap:wrap;gap:6px;margin-top:8px" });
+    if (canEdit) {
+      row.appendChild(
+        el("button", {
+          class: "btn " + (camOn ? "danger" : ""),
+          text: camOn ? "Выключить приём" : "Включить приём",
+          onclick: () => toggleWebcamEnabled(c, !camOn),
+        })
+      );
+      row.appendChild(
+        el("button", {
+          class: "btn secondary",
+          text: "База $/10 мин",
+          onclick: () => openWebcamPriceSheet(c),
+        })
+      );
+    } else {
+      row.appendChild(el("span", { class: "muted", text: "Запись выключена" }));
+    }
+    row.appendChild(
+      el("button", {
+        class: "btn secondary",
+        text: "Меню webcam",
+        onclick: () => {
+          state.hubSubView = "webcam_menu";
+          paintCreatorHub(c);
+        },
+      })
+    );
+    row.appendChild(
+      el("button", {
+        class: "btn secondary",
+        text: "Личные практики",
+        onclick: () => {
+          state.hubSubView = "personal_menu";
+          paintCreatorHub(c);
+        },
+      })
+    );
+    actions.appendChild(row);
+    wrap.appendChild(actions);
+    return wrap;
+  }
+
+  function renderHubLive(c) {
+    if (!c.detail_available) return renderHubStub("Лайв");
+    if (state.hubSubView === "tip_menu") return renderTipMenuEditor(c);
+    const wrap = el("div", { style: "display:flex;flex-direction:column;gap:12px" });
+    wrap.appendChild(
+      el("div", { class: "card" }, [
+        el("strong", { text: "Лайв — монетизация" }),
+        el("div", {
+          class: "muted",
+          text:
+            "Комната: " + (c.live_room_slug || "—") +
+            " · tip-menu " + (c.tip_menu_count != null ? c.tip_menu_count : (c.tip_menu || []).length) +
+            " · admission " + fmtUsdFromMinor(c.admission_fiat_minor),
+        }),
+        el("div", { class: "muted", text: "Go-live / coauthors / mods — только в админке." }),
+      ])
+    );
+    const actions = el("div", { class: "card" }, [
+      el("div", { class: "row", style: "flex-wrap:wrap;gap:6px" }, [
+        el("button", {
+          class: "btn",
+          text: "Tip-menu",
+          onclick: () => {
+            state.hubSubView = "tip_menu";
+            paintCreatorHub(c);
+          },
+        }),
+        el("span", { class: "muted", text: "Вход (admission) — P4" }),
+      ]),
+    ]);
+    wrap.appendChild(actions);
+    return wrap;
+  }
+
   function renderHubSectionBody(c) {
     switch (state.hubSection) {
       case "profile": return renderHubProfile(c);
       case "media": return renderHubMedia(c);
-      case "booking": return renderHubStub("Бронь");
+      case "booking": return renderHubBooking(c);
       case "customs": return renderHubStub("Кастомы");
-      case "live": return renderHubStub("Лайв");
+      case "live": return renderHubLive(c);
       case "wallet": return renderHubStub("Кошелёк");
       case "earnings": return renderHubStub("Доход");
       default: return renderHubOverview(c);
@@ -1471,6 +2269,7 @@ export function renderOwnerMiniAppHtml(): string {
             text: "Закрыть",
             onclick: () => {
               state.hubCreatorId = "";
+              state.hubSubView = "";
               state.hubDetail = null;
               closeDrawer();
             },
@@ -1485,6 +2284,7 @@ export function renderOwnerMiniAppHtml(): string {
             text: sec.label,
             onclick: () => {
               state.hubSection = sec.id;
+              state.hubSubView = "";
               paintCreatorHub(c);
             },
           })
@@ -1500,6 +2300,7 @@ export function renderOwnerMiniAppHtml(): string {
     haptic("impact", "light");
     state.hubCreatorId = creatorId;
     if (section) state.hubSection = section;
+    state.hubSubView = "";
     openDrawer((box) => box.appendChild(el("div", { class: "card", text: "Загрузка карточки…" })));
     try {
       const res = await api("/webapp/api/creators/" + encodeURIComponent(creatorId));

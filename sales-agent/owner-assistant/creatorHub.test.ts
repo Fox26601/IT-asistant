@@ -9,7 +9,9 @@ import {
   OwnerApiError,
   creatorDetailFromListItem,
   flattenCreatorCabinetRaw,
+  normalizeBookingPractices,
   normalizeCreatorCabinetDetail,
+  normalizeTipMenuItems,
   validateCreatorMediaUrl,
   type CreatorList,
   type CreatorListItem,
@@ -120,8 +122,36 @@ test("normalizeCreatorCabinetDetail flattens nested HF profile/media blocks", ()
       has_avatar: true,
       avatar_url: "https://symbolicpleasures.com/media/creator-cards/kira.jpeg",
     },
-    webcam: { enabled: true, base_price_minor: 2500, practices_active: 4 },
-    live: { room_slug: "kira-live", tip_menu_active: 6, admission_fiat_minor: 0 },
+    webcam: {
+      enabled: true,
+      base_price_minor: 2500,
+      practices_active: 4,
+      boundaries: "No face",
+      practices: [
+        {
+          id: "prac-1",
+          title: "Dance",
+          description: "2 min",
+          price_minor: 1500,
+          active: true,
+          offer_on_request: false,
+          buyer_audience: "any",
+        },
+      ],
+      personal_boundaries: "Soft only",
+      personal_practices: [
+        { title: "Dinner", price_minor: 5000, active: true, buyer_audience: "men" },
+      ],
+    },
+    live: {
+      room_slug: "kira-live",
+      tip_menu_active: 6,
+      admission_fiat_minor: 0,
+      tip_menu: [
+        { label: "Heart", price_minor: 100, active: true, sort_order: 0 },
+        { label: "Kiss", price_minor: 500, active: false, sort_order: 1 },
+      ],
+    },
     customs: { personal_active: 3, group_optin_active: 2 },
     wallet: { address_masked: "0x…a1b2", ticker: "symp" },
   });
@@ -135,12 +165,39 @@ test("normalizeCreatorCabinetDetail flattens nested HF profile/media blocks", ()
   assert.equal(flat.tip_menu_count, 6);
   assert.equal(flat.group_optin, true);
   assert.equal(flat.payout_network, "symp");
+  assert.equal(flat.webcam_boundaries, "No face");
+  assert.equal((flat.webcam_practices as any[])[0].title, "Dance");
+  assert.equal((flat.personal_practices as any[])[0].buyer_audience, "men");
+  assert.equal((flat.tip_menu as any[]).length, 2);
 
   const d = normalizeCreatorCabinetDetail(flat, { source: "hf", actionsEnabled: true });
   assert.equal(d.model_name, "Kira M");
   assert.equal(d.url_instagram, "https://instagram.com/kira");
   assert.equal(d.about_sort_order, 7);
   assert.equal(d.actions_enabled, true);
+  assert.equal(d.webcam_practices?.[0]?.title, "Dance");
+  assert.equal(d.personal_practices?.[0]?.buyer_audience, "men");
+  assert.equal(d.tip_menu?.[1]?.label, "Kiss");
+  assert.equal(d.tip_menu?.[1]?.active, false);
+});
+
+test("normalizeBookingPractices and tip menu coerce web-ish shapes", () => {
+  const practices = normalizeBookingPractices([
+    {
+      title: "Show",
+      priceMinor: 2500,
+      offerOnRequestOnly: true,
+      buyerAudience: "women",
+      active: true,
+    },
+  ]);
+  assert.equal(practices?.[0]?.price_minor, 2500);
+  assert.equal(practices?.[0]?.offer_on_request, true);
+  assert.equal(practices?.[0]?.buyer_audience, "women");
+
+  const tips = normalizeTipMenuItems([{ title: "Wave", price_minor: 200, active: true }]);
+  assert.equal(tips?.[0]?.label, "Wave");
+  assert.equal(tips?.[0]?.price_minor, 200);
 });
 
 test("validateCreatorMediaUrl allows only SITE_BASE_URL /media paths", () => {
@@ -505,6 +562,29 @@ test("Mini App HTML ships S2/S2a profile edit sheet chrome", async () => {
   assert.ok(!html.includes("creator.payout.set_wallet"));
 });
 
+test("Mini App HTML ships S4 booking + S6a tip-menu editors", async () => {
+  const app = new Hono();
+  mountMiniAppRoutes(app, baseHubDeps());
+  const html = await (await app.request("/owner-app")).text();
+  assert.ok(html.includes("renderHubBooking"));
+  assert.ok(html.includes("renderHubLive"));
+  assert.ok(html.includes("Включить приём"));
+  assert.ok(html.includes("Выключить приём"));
+  assert.ok(html.includes("Меню webcam"));
+  assert.ok(html.includes("Личные практики"));
+  assert.ok(html.includes("Сохранить меню"));
+  assert.ok(html.includes("Tip-menu"));
+  assert.ok(html.includes("creator.webcam.set_enabled"));
+  assert.ok(html.includes("creator.webcam.set_base_price"));
+  assert.ok(html.includes("creator.webcam.save_menu"));
+  assert.ok(html.includes("creator.booking.save_personal_menu"));
+  assert.ok(html.includes("creator.live.save_tip_menu"));
+  assert.ok(html.includes("typedConfirmDialog"));
+  assert.ok(html.includes("Новые брони webcam не принимаются"));
+  assert.ok(!html.includes("creator.live.save_admission"));
+  assert.ok(!html.includes("creator.profile.set_slug"));
+});
+
 test("Mini App allowlists profile.patch and set_sort_order via actions/run", async () => {
   const issued: IssueActionInput[] = [];
   const app = new Hono();
@@ -584,4 +664,108 @@ test("Mini App allowlists profile.patch and set_sort_order via actions/run", asy
     }),
   });
   assert.equal(dangerous.status, 400);
+});
+
+test("Mini App allowlists P2 booking and tip-menu actions via actions/run", async () => {
+  const issued: IssueActionInput[] = [];
+  const app = new Hono();
+  mountMiniAppRoutes(
+    app,
+    baseHubDeps({
+      issue: async (_id, input) => {
+        issued.push(input);
+        return { ok: true, token: "tok-p2", step: 1, requires_confirm: true, expires_at: "2026-12-05T12:00:00Z" };
+      },
+      step: async () => ({
+        ok: true,
+        executed: false,
+        needs_confirm: true,
+        confirm_token: "ctok-p2",
+        action: "creator.webcam.set_base_price",
+        object_type: "creator_profile",
+        object_id: CREATOR_ID,
+        preview: { summary: "base price" },
+      }),
+      execute: async () => ({
+        ok: true,
+        executed: true,
+        action: "creator.webcam.set_base_price",
+        object_type: "creator_profile",
+        object_id: CREATOR_ID,
+        status: "enabled",
+        version: 5,
+      }),
+    })
+  );
+
+  const validInit = signInitData({
+    auth_date: String(NOW_SEC),
+    user: JSON.stringify({ id: OWNER_ID, first_name: "Daniil" }),
+  });
+
+  const actions = [
+    {
+      action: "creator.webcam.set_enabled",
+      payload: { enabled: true, expected_version: 4 },
+    },
+    {
+      action: "creator.webcam.set_base_price",
+      payload: { base_price_minor: 2500, expected_version: 4 },
+    },
+    {
+      action: "creator.webcam.save_menu",
+      payload: {
+        boundaries: "No face",
+        practices: [{ title: "Dance", price_minor: 1500, active: true, buyer_audience: "any" }],
+        expected_version: 4,
+      },
+    },
+    {
+      action: "creator.booking.save_personal_menu",
+      payload: {
+        boundaries: "",
+        practices: [{ title: "Dinner", price_minor: 5000, active: true }],
+        expected_version: 4,
+      },
+    },
+    {
+      action: "creator.live.save_tip_menu",
+      payload: {
+        items: [{ label: "Heart", price_minor: 100, active: true, sort_order: 0 }],
+        expected_version: 4,
+      },
+    },
+  ] as const;
+
+  for (const spec of actions) {
+    const res = await app.request("/webapp/api/actions/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": validInit },
+      body: JSON.stringify({
+        action: spec.action,
+        object_type: "creator_profile",
+        object_id: CREATOR_ID,
+        payload: spec.payload,
+        confirm: false,
+      }),
+    });
+    assert.equal(res.status, 200, spec.action);
+  }
+  assert.deepEqual(
+    issued.map((i) => i.action),
+    actions.map((a) => a.action)
+  );
+  assert.deepEqual(issued[2]?.payload, actions[2].payload);
+
+  const deferred = await app.request("/webapp/api/actions/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": validInit },
+    body: JSON.stringify({
+      action: "creator.live.save_admission",
+      object_type: "creator_profile",
+      object_id: CREATOR_ID,
+      confirm: false,
+    }),
+  });
+  assert.equal(deferred.status, 400);
 });
