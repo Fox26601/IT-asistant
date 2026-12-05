@@ -877,15 +877,39 @@ export type CreatorCabinetDetail = {
   payout_wallet_masked?: string;
   payout_network?: string;
   payout_has_extra_id?: boolean;
-  earnings?: {
-    unpaid_minor?: number;
-    currency?: string;
-    recent_count?: number;
-  };
+  /** Read-only earnings summary (S8). HF may nest balances[] / recent[]. */
+  earnings?: CreatorEarningsSummary;
   /** true when body came from HF detail endpoint; false for list-field fallback. */
   detail_available: boolean;
   source: "hf" | "list_fallback";
   actions_enabled: boolean;
+};
+
+/** Ledger rollup row from HF GET detail `earnings.balances[]`. */
+export type CreatorEarningsBalance = {
+  currency: string;
+  accrued_minor?: number;
+  paid_out_minor?: number;
+  payable_minor?: number;
+};
+
+/** Recent earnings line (optional HF P5 polish). */
+export type CreatorEarningsRecent = {
+  id?: string;
+  kind?: string;
+  label?: string;
+  amount_minor?: number;
+  currency?: string;
+  status?: string;
+  created_at?: string;
+};
+
+export type CreatorEarningsSummary = {
+  unpaid_minor?: number;
+  currency?: string;
+  recent_count?: number;
+  balances?: CreatorEarningsBalance[];
+  recent?: CreatorEarningsRecent[];
 };
 
 function asOptionalString(v: unknown): string | undefined {
@@ -1123,6 +1147,81 @@ export function normalizeCustomsGroupPackages(
   return out;
 }
 
+/** Normalize HF earnings.balances[] ledger rows. */
+export function normalizeEarningsBalances(raw: unknown): CreatorEarningsBalance[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: CreatorEarningsBalance[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const o = item as Record<string, unknown>;
+    const currency = asOptionalString(o.currency) ?? "USD";
+    out.push({
+      currency,
+      accrued_minor: asOptionalNumber(o.accrued_minor ?? o.accruedMinor),
+      paid_out_minor: asOptionalNumber(o.paid_out_minor ?? o.paidOutMinor),
+      payable_minor: asOptionalNumber(o.payable_minor ?? o.payableMinor),
+    });
+  }
+  return out.length ? out : undefined;
+}
+
+/** Normalize HF earnings.recent / recent_entries (optional). */
+export function normalizeEarningsRecent(raw: unknown): CreatorEarningsRecent[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: CreatorEarningsRecent[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const o = item as Record<string, unknown>;
+    out.push({
+      id: asOptionalString(o.id),
+      kind: asOptionalString(o.kind ?? o.type),
+      label: asOptionalString(o.label ?? o.title ?? o.description),
+      amount_minor: asOptionalNumber(o.amount_minor ?? o.amountMinor ?? o.payable_minor),
+      currency: asOptionalString(o.currency),
+      status: asOptionalString(o.status),
+      created_at: asOptionalString(o.created_at ?? o.createdAt ?? o.at),
+    });
+  }
+  return out.length ? out : undefined;
+}
+
+/** Flatten nested HF earnings into Mini App summary (keeps balances + recent). */
+export function normalizeEarningsSummary(raw: unknown): CreatorEarningsSummary | undefined {
+  const rec = asRecord(raw);
+  if (!rec) return undefined;
+  const balances = normalizeEarningsBalances(rec.balances);
+  const recent =
+    normalizeEarningsRecent(rec.recent) ??
+    normalizeEarningsRecent(rec.recent_entries) ??
+    normalizeEarningsRecent(rec.recent_items);
+  let unpaid = asOptionalNumber(rec.unpaid_minor ?? rec.payable_minor);
+  let currency = asOptionalString(rec.currency);
+  let recentCount = asOptionalNumber(rec.recent_count ?? rec.recentCount);
+  if (unpaid == null && balances?.length) {
+    unpaid = balances.reduce((sum, b) => sum + (Number(b.payable_minor) || 0), 0);
+    if (!currency) currency = balances[0]?.currency;
+  }
+  if (recentCount == null) {
+    if (recent) recentCount = recent.length;
+  }
+  if (
+    unpaid == null &&
+    currency == null &&
+    recentCount == null &&
+    !balances?.length &&
+    !recent?.length
+  ) {
+    return undefined;
+  }
+  return {
+    unpaid_minor: unpaid,
+    currency,
+    recent_count: recentCount,
+    ...(balances ? { balances } : {}),
+    ...(recent ? { recent } : {}),
+  };
+}
+
 /**
  * HF GET detail nests profile/media/webcam/live/customs/wallet.
  * Mini App + tests use a flat cabinet DTO; flatten nested blocks when present.
@@ -1136,19 +1235,7 @@ export function flattenCreatorCabinetRaw(
   const live = asRecord(raw.live) ?? {};
   const customs = asRecord(raw.customs) ?? {};
   const wallet = asRecord(raw.wallet) ?? {};
-  const earningsNested = asRecord(raw.earnings);
-  const balances = Array.isArray(earningsNested?.balances) ? earningsNested!.balances : undefined;
-  let earningsFlat = earningsNested;
-  if (balances && balances.length && earningsNested && earningsNested.unpaid_minor == null) {
-    const first = asRecord(balances[0]);
-    if (first) {
-      earningsFlat = {
-        unpaid_minor: first.payable_minor ?? first.accrued_minor,
-        currency: first.currency,
-        recent_count: balances.length,
-      };
-    }
-  }
+  const earningsFlat = normalizeEarningsSummary(raw.earnings);
   const groupOptInCount = asOptionalNumber(
     customs.group_optin_active ?? customs.group_optin_count ?? customs.optin_active
   );
@@ -1326,10 +1413,6 @@ export function normalizeCreatorCabinetDetail(
   opts: { actionsEnabled?: boolean; source?: "hf" | "list_fallback" } = {}
 ): CreatorCabinetDetail {
   const flat = flattenCreatorCabinetRaw(raw as Record<string, unknown>);
-  const earningsRaw =
-    flat.earnings && typeof flat.earnings === "object" && !Array.isArray(flat.earnings)
-      ? (flat.earnings as Record<string, unknown>)
-      : undefined;
   return {
     id: String(flat.id ?? ""),
     slug: String(flat.slug ?? ""),
@@ -1391,13 +1474,7 @@ export function normalizeCreatorCabinetDetail(
     payout_wallet_masked: asOptionalString(flat.payout_wallet_masked),
     payout_network: asOptionalString(flat.payout_network),
     payout_has_extra_id: asOptionalBool(flat.payout_has_extra_id),
-    earnings: earningsRaw
-      ? {
-          unpaid_minor: asOptionalNumber(earningsRaw.unpaid_minor),
-          currency: asOptionalString(earningsRaw.currency),
-          recent_count: asOptionalNumber(earningsRaw.recent_count),
-        }
-      : undefined,
+    earnings: normalizeEarningsSummary(flat.earnings),
     detail_available: opts.source === "list_fallback" ? false : true,
     source: opts.source ?? "hf",
     actions_enabled: opts.actionsEnabled === true || flat.actions_enabled === true,

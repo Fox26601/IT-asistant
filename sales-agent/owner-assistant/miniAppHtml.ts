@@ -1368,7 +1368,18 @@ export function renderOwnerMiniAppHtml(): string {
   function renderHubStub(title) {
     return el("div", { class: "card" }, [
       el("strong", { text: title }),
-      el("div", { class: "muted", text: "Скоро правка — пока только просмотр. Полный кабинет придёт в следующих фазах." }),
+      el("div", {
+        class: "muted",
+        text: "Нет полного GET detail с сайта — секция недоступна. Обнови или открой снова после HF.",
+      }),
+    ]);
+  }
+
+  /** Empty-state card when detail is present but section has nothing to show. */
+  function hubEmptyState(title, message) {
+    return el("div", { class: "card" }, [
+      el("strong", { text: title }),
+      el("div", { class: "muted", text: message }),
     ]);
   }
 
@@ -1438,10 +1449,24 @@ export function renderOwnerMiniAppHtml(): string {
       );
       lines.push(
         "Кошелёк: " + (c.payout_network || "—") +
-          (c.payout_wallet_masked ? " · " + c.payout_wallet_masked : "")
+          (c.payout_wallet_masked ? " · " + c.payout_wallet_masked : " · не задан")
       );
+      const earn = c.earnings;
+      if (earn && (earn.unpaid_minor != null || (earn.balances && earn.balances.length))) {
+        const balN = earn.balances && earn.balances.length ? earn.balances.length + " вал." : null;
+        lines.push(
+          "Доход: к выплате " +
+            (earn.unpaid_minor != null
+              ? fmtMoney(earn.unpaid_minor, earn.currency || "USD")
+              : "—") +
+            (balN ? " · " + balN : "") +
+            (earn.recent_count != null ? " · recent " + earn.recent_count : "")
+        );
+      } else {
+        lines.push("Доход: нет начислений");
+      }
     } else {
-      lines.push("Профиль / бронь / кастомы / лайв / кошелёк: ждут HF GET /api/owner/creators/{id}.");
+      lines.push("Профиль / бронь / кастомы / лайв / кошелёк / доход: ждут HF GET /api/owner/creators/{id}.");
       lines.push("KYC и статус выше — из очереди (Ждут / Активные).");
     }
     lines.forEach((t) => summary.appendChild(el("div", { class: "muted", text: t })));
@@ -1940,6 +1965,11 @@ export function renderOwnerMiniAppHtml(): string {
       );
     }
     poolCard.appendChild(grid);
+    if (!pool.length && !(c.has_avatar || c.avatar_url)) {
+      poolCard.appendChild(
+        el("div", { class: "muted", text: "Пул пуст — добавь до 5 фото или из каталога в админке." })
+      );
+    }
     if (!pool.length && (c.has_avatar || c.avatar_url)) {
       poolCard.appendChild(el("div", { class: "muted", text: "Legacy аватар (до пула):" }));
       const img = el("img", { class: "thumb", alt: "avatar" });
@@ -2003,10 +2033,15 @@ export function renderOwnerMiniAppHtml(): string {
     const flags = (state.boot && state.boot.flags) || {};
     const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
     const wrap = el("div", { style: "display:flex;flex-direction:column;gap:12px" });
+    const hasWallet = Boolean(c.payout_wallet_masked);
+    if (!hasWallet) {
+      wrap.appendChild(
+        hubEmptyState("Кошелёк", "Payout-адрес не задан. Задай кошелёк или открой Доход для сводки.")
+      );
+    }
     const unpaid =
       c.earnings && c.earnings.unpaid_minor != null
-        ? fmtUsdFromMinor(c.earnings.unpaid_minor) +
-          (c.earnings.currency ? " " + c.earnings.currency : "")
+        ? fmtMoney(c.earnings.unpaid_minor, c.earnings.currency || "USD")
         : null;
     wrap.appendChild(
       el("div", { class: "card" }, [
@@ -2040,6 +2075,163 @@ export function renderOwnerMiniAppHtml(): string {
       actions.appendChild(el("span", { class: "muted", text: "Запись выключена" }));
     }
     wrap.appendChild(actions);
+    wrap.appendChild(
+      el("div", { class: "card" }, [
+        el("button", {
+          class: "btn secondary",
+          text: "Доход",
+          onclick: () => {
+            state.hubSection = "earnings";
+            state.hubSubView = "";
+            paintCreatorHub(c);
+          },
+        }),
+      ])
+    );
+    return wrap;
+  }
+
+  function renderHubEarnings(c) {
+    if (!c.detail_available) return renderHubStub("Доход");
+    const earn = c.earnings || {};
+    const balances = Array.isArray(earn.balances) ? earn.balances : [];
+    const recent = Array.isArray(earn.recent) ? earn.recent : [];
+    const wrap = el("div", { style: "display:flex;flex-direction:column;gap:12px" });
+
+    const head = el("div", { class: "card" }, [
+      el("div", { class: "row" }, [
+        el("strong", { text: "Доход" }),
+        el("span", { class: "badge warn", text: "только чтение" }),
+      ]),
+      el("div", {
+        class: "muted",
+        text: "Сводка ledger. Mass-payout / clawback — только в админке, здесь нет.",
+      }),
+    ]);
+    if (earn.unpaid_minor != null) {
+      head.appendChild(
+        el("div", {
+          class: "row",
+          style: "margin-top:8px",
+        }, [
+          el("span", { class: "muted", text: "К выплате" }),
+          el("strong", { text: fmtMoney(earn.unpaid_minor, earn.currency || "USD") }),
+        ])
+      );
+    }
+    wrap.appendChild(head);
+
+    if (!balances.length && !recent.length && earn.unpaid_minor == null) {
+      wrap.appendChild(
+        hubEmptyState("Пусто", "Начислений пока нет. Когда появятся — balances и recent здесь.")
+      );
+    }
+
+    if (balances.length) {
+      const balCard = el("div", { class: "card" }, [el("strong", { text: "Балансы" })]);
+      balances.forEach((b) => {
+        const cur = (b.currency || "USD").toUpperCase();
+        balCard.appendChild(
+          el("div", { class: "list-item" }, [
+            el("div", { class: "row" }, [
+              el("strong", { text: cur }),
+              el("span", {
+                text:
+                  "к выплате " +
+                  fmtMoney(
+                    b.payable_minor != null ? b.payable_minor : 0,
+                    cur
+                  ),
+              }),
+            ]),
+            el("div", {
+              class: "muted",
+              text:
+                "начислено " + fmtMoney(b.accrued_minor != null ? b.accrued_minor : 0, cur) +
+                " · выплачено " + fmtMoney(b.paid_out_minor != null ? b.paid_out_minor : 0, cur),
+            }),
+          ])
+        );
+      });
+      wrap.appendChild(balCard);
+    } else if (earn.unpaid_minor != null) {
+      wrap.appendChild(
+        hubEmptyState("Балансы", "Детализация по валютам не пришла — показана только сумма к выплате.")
+      );
+    }
+
+    if (recent.length) {
+      const recCard = el("div", { class: "card" }, [
+        el("div", { class: "row" }, [
+          el("strong", { text: "Недавние" }),
+          earn.recent_count != null
+            ? el("span", { class: "muted", text: String(earn.recent_count) })
+            : null,
+        ]),
+      ]);
+      recent.slice(0, 20).forEach((r) => {
+        const title = r.label || r.kind || r.id || "начисление";
+        const amt =
+          r.amount_minor != null
+            ? fmtMoney(r.amount_minor, r.currency || earn.currency || "USD")
+            : "—";
+        recCard.appendChild(
+          el("div", { class: "list-item" }, [
+            el("div", { class: "row" }, [
+              el("span", { text: title }),
+              el("strong", { text: amt }),
+            ]),
+            el("div", {
+              class: "muted",
+              text:
+                [r.status, r.created_at].filter(Boolean).join(" · ") || "—",
+            }),
+          ])
+        );
+      });
+      wrap.appendChild(recCard);
+    } else if (earn.recent_count != null && earn.recent_count > 0) {
+      wrap.appendChild(
+        hubEmptyState(
+          "Недавние",
+          "Счётчик recent: " + earn.recent_count + " — строки не отданы (только count)."
+        )
+      );
+    } else if (balances.length || earn.unpaid_minor != null) {
+      wrap.appendChild(hubEmptyState("Недавние", "Последних операций нет."));
+    }
+
+    const nav = el("div", { class: "card" }, [
+      el("div", { class: "row", style: "flex-wrap:wrap;gap:6px" }, [
+        el("button", {
+          class: "btn",
+          text: "Кошелёк",
+          onclick: () => {
+            state.hubSection = "wallet";
+            state.hubSubView = "";
+            paintCreatorHub(c);
+          },
+        }),
+        c.admin_path
+          ? el("button", {
+              class: "btn secondary",
+              text: "🌐 В админке",
+              onclick: () => {
+                const base = (state.boot && state.boot.site_base) || "";
+                const path = c.admin_path.startsWith("http")
+                  ? c.admin_path
+                  : (base ? base.replace(/\/+$/, "") + c.admin_path : c.admin_path);
+                if (tg && typeof tg.openLink === "function" && path.startsWith("http")) {
+                  try { tg.openLink(path); return; } catch {}
+                }
+                if (path.startsWith("http")) window.open(path, "_blank");
+                else notifyAlert(path);
+              },
+            })
+          : null,
+      ]),
+    ]);
+    wrap.appendChild(nav);
     return wrap;
   }
 
@@ -3503,6 +3695,11 @@ export function renderOwnerMiniAppHtml(): string {
         }),
       ])
     );
+    if (!personalCount && !optInCount && !packagesCount) {
+      wrap.appendChild(
+        hubEmptyState("Пусто", "Нет personal / opt-in / пакетов — открой чип и добавь.")
+      );
+    }
 
     const chips = el("div", { class: "chips" });
     [
@@ -3554,6 +3751,17 @@ export function renderOwnerMiniAppHtml(): string {
       }),
     ]);
     wrap.appendChild(head);
+    const camCount =
+      c.webcam_practices_count != null ? c.webcam_practices_count : (c.webcam_practices || []).length;
+    const perCount =
+      c.personal_practices_count != null
+        ? c.personal_practices_count
+        : (c.personal_practices || []).length;
+    if (!camCount && !perCount) {
+      wrap.appendChild(
+        hubEmptyState("Меню пусто", "Нет webcam/личных практик — открой меню и добавь позиции.")
+      );
+    }
 
     const actions = el("div", { class: "card" }, [el("strong", { text: "Действия" })]);
     const row = el("div", { class: "row", style: "flex-wrap:wrap;gap:6px;margin-top:8px" });
@@ -3604,6 +3812,7 @@ export function renderOwnerMiniAppHtml(): string {
     if (!c.detail_available) return renderHubStub("Лайв");
     if (state.hubSubView === "tip_menu") return renderTipMenuEditor(c);
     const wrap = el("div", { style: "display:flex;flex-direction:column;gap:12px" });
+    const tipN = c.tip_menu_count != null ? c.tip_menu_count : (c.tip_menu || []).length;
     wrap.appendChild(
       el("div", { class: "card" }, [
         el("strong", { text: "Лайв — монетизация" }),
@@ -3611,12 +3820,17 @@ export function renderOwnerMiniAppHtml(): string {
           class: "muted",
           text:
             "Комната: " + (c.live_room_slug || "—") +
-            " · tip-menu " + (c.tip_menu_count != null ? c.tip_menu_count : (c.tip_menu || []).length) +
+            " · tip-menu " + tipN +
             " · admission " + fmtUsdFromMinor(c.admission_fiat_minor),
         }),
         el("div", { class: "muted", text: "Go-live / coauthors / mods — только в админке." }),
       ])
     );
+    if (!tipN && !(c.admission_fiat_minor > 0) && !(c.admission_token_minor > 0)) {
+      wrap.appendChild(
+        hubEmptyState("Пусто", "Tip-menu пуст и вход не задан — открой Tip-menu или Вход.")
+      );
+    }
     const flags = (state.boot && state.boot.flags) || {};
     const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
     const actions = el("div", { class: "card" }, [
@@ -3650,7 +3864,7 @@ export function renderOwnerMiniAppHtml(): string {
       case "customs": return renderHubCustoms(c);
       case "live": return renderHubLive(c);
       case "wallet": return renderHubWallet(c);
-      case "earnings": return renderHubStub("Доход");
+      case "earnings": return renderHubEarnings(c);
       default: return renderHubOverview(c);
     }
   }

@@ -16,6 +16,7 @@ import {
   normalizeCustomsGroupOptIns,
   normalizeCustomsGroupPackages,
   normalizeCustomsTemplates,
+  normalizeEarningsSummary,
   normalizeTipMenuItems,
   validateCreatorMediaUrl,
   type CreatorList,
@@ -302,6 +303,66 @@ test("buildCreatorsView adds Карточка web_app and В админке", ()
   assert.ok((hub as any).web_app.url.includes("tab=queue"));
   const admin = flat.find((b) => "url" in b && (b as any).text?.includes("админке"));
   assert.ok(admin);
+});
+
+test("buildCreatorsView adds hub section deep-links (P5)", () => {
+  const card = buildCreatorsView({
+    list: CREATORS,
+    state: "pending",
+    page: 0,
+    assistantEnabled: true,
+    adminBaseUrl: "https://symbolicpleasures.com",
+    publicBaseUrl: "https://bot.example.com",
+  });
+  const webApps = card.replyMarkup.inline_keyboard
+    .flat()
+    .filter((b) => "web_app" in b) as Array<{ text?: string; web_app: { url: string } }>;
+  const byLabel = Object.fromEntries(webApps.map((b) => [b.text, b.web_app.url]));
+  for (const [label, section] of [
+    ["Профиль", "profile"],
+    ["Бронь", "booking"],
+    ["Кастомы", "customs"],
+    ["Лайв", "live"],
+    ["Кошелёк", "wallet"],
+  ] as const) {
+    assert.ok(byLabel[label], `missing section button ${label}`);
+    assert.ok(byLabel[label].includes(`creator=${CREATOR_ID}`));
+    assert.ok(byLabel[label].includes(`section=${section}`));
+  }
+});
+
+test("normalizeEarningsSummary keeps balances + recent from HF", () => {
+  const nested = normalizeEarningsSummary({
+    balances: [
+      { currency: "USD", accrued_minor: 50000, paid_out_minor: 20000, payable_minor: 30000 },
+      { currency: "EUR", accruedMinor: 1000, paidOutMinor: 0, payableMinor: 1000 },
+    ],
+    recent: [
+      { id: "e1", kind: "tip", label: "Heart tip", amount_minor: 500, currency: "USD", created_at: "2026-12-05" },
+    ],
+  });
+  assert.equal(nested?.unpaid_minor, 31000);
+  assert.equal(nested?.currency, "USD");
+  assert.equal(nested?.balances?.length, 2);
+  assert.equal(nested?.balances?.[1]?.payable_minor, 1000);
+  assert.equal(nested?.recent?.[0]?.label, "Heart tip");
+  assert.equal(nested?.recent_count, 1);
+
+  const flatOnly = normalizeEarningsSummary({ unpaid_minor: 12000, currency: "USD", recent_count: 2 });
+  assert.equal(flatOnly?.unpaid_minor, 12000);
+  assert.equal(flatOnly?.recent_count, 2);
+
+  const viaFlatten = flattenCreatorCabinetRaw({
+    id: CREATOR_ID,
+    earnings: {
+      balances: [{ currency: "USD", payable_minor: 4400, accrued_minor: 4400, paid_out_minor: 0 }],
+      recent_entries: [{ title: "Booking", amountMinor: 4400, currency: "USD", status: "accrued" }],
+    },
+  });
+  const earn = normalizeEarningsSummary(viaFlatten.earnings);
+  assert.equal(earn?.unpaid_minor, 4400);
+  assert.equal(earn?.balances?.[0]?.currency, "USD");
+  assert.equal(earn?.recent?.[0]?.label, "Booking");
 });
 
 test("Mini App creator detail falls back to list when HF detail missing", async () => {
@@ -677,6 +738,76 @@ test("Mini App HTML ships P4 media wallet slug admission + C2", async () => {
   assert.ok(html.includes("Выплаты уйдут на новый адрес"));
   assert.ok(html.includes("Старые ссылки /about/"));
   assert.ok(html.includes("Обложка случайная"));
+});
+
+test("Mini App HTML ships S8 Доход + hub empty-states (P5)", async () => {
+  const app = new Hono();
+  mountMiniAppRoutes(app, baseHubDeps());
+  const res = await app.request("/owner-app");
+  const html = await res.text();
+  const csp = res.headers.get("content-security-policy") || "";
+  assert.ok(html.includes("renderHubEarnings"));
+  assert.ok(html.includes('case "earnings"'));
+  assert.ok(html.includes("hubEmptyState"));
+  assert.ok(html.includes("Балансы"));
+  assert.ok(html.includes("Недавние"));
+  assert.ok(html.includes("Mass-payout"));
+  assert.ok(html.includes("только чтение"));
+  assert.ok(html.includes("Начислений пока нет"));
+  assert.ok(html.includes("Пул пуст"));
+  assert.ok(html.includes("Меню пусто"));
+  assert.ok(html.includes("return renderHubEarnings(c)"));
+  assert.ok(csp.includes("base-uri 'self'"));
+  assert.ok(csp.includes("object-src 'none'"));
+  assert.ok(csp.includes("form-action 'self'"));
+});
+
+/** Parity smoke vs UX §5 — every mapped control reachable or deep-linked in Mini App HTML. */
+test("P5 parity QA: UX §5 sections present in Mini App HTML", async () => {
+  const app = new Hono();
+  mountMiniAppRoutes(app, baseHubDeps());
+  const html = await (await app.request("/owner-app")).text();
+  const must = [
+    // S0/S1
+    "Карточка",
+    "renderHubOverview",
+    // S2/S2a/S2b
+    "renderHubProfile",
+    "creator.profile.patch",
+    "creator.profile.set_slug",
+    "creator.card.set_enabled",
+    // S3
+    "renderHubMedia",
+    "creator.media.set_card_pool",
+    "Из каталога (в админке)",
+    // S4*
+    "renderHubBooking",
+    "creator.webcam.set_enabled",
+    "creator.webcam.save_menu",
+    "creator.booking.save_personal_menu",
+    // S5*
+    "renderHubCustoms",
+    "creator.customs.save_personal",
+    "creator.customs.save_group_optin",
+    "creator.customs.save_group_packages",
+    // S6*
+    "renderHubLive",
+    "creator.live.save_tip_menu",
+    "creator.live.save_admission",
+    // S7*
+    "renderHubWallet",
+    "creator.payout.set_wallet",
+    // S8
+    "renderHubEarnings",
+    "Доход",
+    // non-goals absent as write actions
+  ];
+  for (const needle of must) {
+    assert.ok(html.includes(needle), `parity missing: ${needle}`);
+  }
+  assert.ok(!html.includes("creator.mass_payout"));
+  assert.ok(!html.includes("creator.live.go_live"));
+  assert.ok(!html.includes("mass-payout"));
 });
 
 test("Mini App allowlists profile.patch and set_sort_order via actions/run", async () => {
