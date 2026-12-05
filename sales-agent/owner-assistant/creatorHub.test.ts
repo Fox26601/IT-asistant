@@ -11,6 +11,10 @@ import {
   flattenCreatorCabinetRaw,
   normalizeBookingPractices,
   normalizeCreatorCabinetDetail,
+  normalizeCustomsGroupCatalog,
+  normalizeCustomsGroupOptIns,
+  normalizeCustomsGroupPackages,
+  normalizeCustomsTemplates,
   normalizeTipMenuItems,
   validateCreatorMediaUrl,
   type CreatorList,
@@ -152,7 +156,31 @@ test("normalizeCreatorCabinetDetail flattens nested HF profile/media blocks", ()
         { label: "Kiss", price_minor: 500, active: false, sort_order: 1 },
       ],
     },
-    customs: { personal_active: 3, group_optin_active: 2 },
+    customs: {
+      personal_active: 3,
+      group_optin_active: 2,
+      personal_boundaries: "no humiliation",
+      personal_templates: [
+        { id: "pt1", kind: "photo", title: "Nudes", price_minor: 300, active: true },
+        { kind: "video", title: "Solo", priceMinor: 500 },
+      ],
+      group_catalog: [{ id: "gp1", title: "DP", description: "Both", defaultMinor: 1000 }],
+      group_optins: [
+        { practiceId: "gp1", priceMinor: 1200, canTop: true, canBottom: false },
+      ],
+      packages_active: 1,
+      own_packages: [
+        {
+          id: "pkg1",
+          kind: "video",
+          label: "Couple scene",
+          hint: "10 min",
+          unitPrice: "25.00",
+          roleGiving: true,
+          roleReceiving: true,
+        },
+      ],
+    },
     wallet: { address_masked: "0x…a1b2", ticker: "symp" },
   });
   assert.equal(flat.tagline, "nested tag");
@@ -169,6 +197,12 @@ test("normalizeCreatorCabinetDetail flattens nested HF profile/media blocks", ()
   assert.equal((flat.webcam_practices as any[])[0].title, "Dance");
   assert.equal((flat.personal_practices as any[])[0].buyer_audience, "men");
   assert.equal((flat.tip_menu as any[]).length, 2);
+  assert.equal(flat.personal_customs_boundaries, "no humiliation");
+  assert.equal((flat.personal_templates as any[])[0].title, "Nudes");
+  assert.equal((flat.group_catalog as any[])[0].title, "DP");
+  assert.equal((flat.group_optins as any[])[0].can_top, true);
+  assert.equal((flat.group_packages as any[])[0].price_minor, 2500);
+  assert.equal(flat.group_packages_count, 1);
 
   const d = normalizeCreatorCabinetDetail(flat, { source: "hf", actionsEnabled: true });
   assert.equal(d.model_name, "Kira M");
@@ -179,6 +213,39 @@ test("normalizeCreatorCabinetDetail flattens nested HF profile/media blocks", ()
   assert.equal(d.personal_practices?.[0]?.buyer_audience, "men");
   assert.equal(d.tip_menu?.[1]?.label, "Kiss");
   assert.equal(d.tip_menu?.[1]?.active, false);
+  assert.equal(d.personal_templates?.[1]?.kind, "video");
+  assert.equal(d.personal_templates?.[1]?.price_minor, 500);
+  assert.equal(d.group_optins?.[0]?.practice_id, "gp1");
+  assert.equal(d.group_packages?.[0]?.role_receiving, true);
+});
+
+test("normalizeCustoms* coerce web-ish shapes", () => {
+  const templates = normalizeCustomsTemplates([
+    { kind: "photo", title: "Set", price: "3.5", active: true },
+    { kind: "VIDEO", label: "Clip", priceMinor: 900 },
+  ]);
+  assert.equal(templates?.[0]?.price_minor, 350);
+  assert.equal(templates?.[1]?.kind, "video");
+  assert.equal(templates?.[1]?.title, "Clip");
+
+  const catalog = normalizeCustomsGroupCatalog([
+    { id: "a1", label: "Oral", descriptionTxt: "desc", defaultMinor: 800 },
+  ]);
+  assert.equal(catalog?.[0]?.title, "Oral");
+  assert.equal(catalog?.[0]?.default_price_minor, 800);
+
+  const optins = normalizeCustomsGroupOptIns([
+    { practiceId: "a1", price_minor: 1200, roleGiving: true, checked: true },
+  ]);
+  assert.equal(optins?.[0]?.practice_id, "a1");
+  assert.equal(optins?.[0]?.can_top, true);
+  assert.equal(optins?.[0]?.can_bottom, false);
+
+  const packages = normalizeCustomsGroupPackages([
+    { kind: "photo", label: "Set", unit_price: "12", role_giving: false, role_receiving: true },
+  ]);
+  assert.equal(packages?.[0]?.price_minor, 1200);
+  assert.equal(packages?.[0]?.role_receiving, true);
 });
 
 test("normalizeBookingPractices and tip menu coerce web-ish shapes", () => {
@@ -768,4 +835,141 @@ test("Mini App allowlists P2 booking and tip-menu actions via actions/run", asyn
     }),
   });
   assert.equal(deferred.status, 400);
+});
+
+test("Mini App HTML ships S5 customs editors", async () => {
+  const app = new Hono();
+  mountMiniAppRoutes(app, baseHubDeps());
+  const html = await (await app.request("/owner-app")).text();
+  assert.ok(html.includes("renderHubCustoms"));
+  assert.ok(html.includes("renderPersonalCustomsEditor"));
+  assert.ok(html.includes("renderGroupOptInEditor"));
+  assert.ok(html.includes("renderGroupPackagesEditor"));
+  assert.ok(html.includes("Personal · @"));
+  assert.ok(html.includes("Group opt-in"));
+  assert.ok(html.includes("Сохранить opt-in"));
+  assert.ok(html.includes("Сохранить пакеты"));
+  assert.ok(html.includes("creator.customs.save_personal"));
+  assert.ok(html.includes("creator.customs.save_group_optin"));
+  assert.ok(html.includes("creator.customs.save_group_packages"));
+  assert.ok(!html.includes("creator.customs.save_group_catalog"));
+  assert.ok(!html.includes("creator.customs.save_collaboration"));
+  assert.ok(!html.includes("creator.live.save_admission"));
+  assert.ok(!html.includes("creator.profile.set_slug"));
+});
+
+test("Mini App allowlists P3 customs actions via actions/run", async () => {
+  const issued: IssueActionInput[] = [];
+  const app = new Hono();
+  mountMiniAppRoutes(
+    app,
+    baseHubDeps({
+      issue: async (_id, input) => {
+        issued.push(input);
+        return { ok: true, token: "tok-p3", step: 1, requires_confirm: true, expires_at: "2026-12-05T12:00:00Z" };
+      },
+      step: async () => ({
+        ok: true,
+        executed: false,
+        needs_confirm: true,
+        confirm_token: "ctok-p3",
+        action: "creator.customs.save_personal",
+        object_type: "creator_profile",
+        object_id: CREATOR_ID,
+        preview: { summary: "customs personal" },
+      }),
+      execute: async () => ({
+        ok: true,
+        executed: true,
+        action: "creator.customs.save_personal",
+        object_type: "creator_profile",
+        object_id: CREATOR_ID,
+        status: "enabled",
+        version: 6,
+      }),
+    })
+  );
+
+  const validInit = signInitData({
+    auth_date: String(NOW_SEC),
+    user: JSON.stringify({ id: OWNER_ID, first_name: "Daniil" }),
+  });
+
+  const actions = [
+    {
+      action: "creator.customs.save_personal",
+      payload: {
+        boundaries: "no humiliation",
+        templates: [{ kind: "photo", title: "Nudes", price_minor: 300, active: true }],
+        expected_version: 5,
+      },
+    },
+    {
+      action: "creator.customs.save_group_optin",
+      payload: {
+        items: [{ practice_id: "gp1", price_minor: 1200, can_top: true, can_bottom: false }],
+        expected_version: 5,
+      },
+    },
+    {
+      action: "creator.customs.save_group_packages",
+      payload: {
+        packages: [
+          {
+            kind: "video",
+            label: "Couple",
+            hint: "10m",
+            price_minor: 2500,
+            role_giving: true,
+            role_receiving: true,
+          },
+        ],
+        expected_version: 5,
+      },
+    },
+  ] as const;
+
+  for (const spec of actions) {
+    const res = await app.request("/webapp/api/actions/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": validInit },
+      body: JSON.stringify({
+        action: spec.action,
+        object_type: "creator_profile",
+        object_id: CREATOR_ID,
+        payload: spec.payload,
+        confirm: false,
+      }),
+    });
+    assert.equal(res.status, 200, spec.action);
+  }
+  assert.deepEqual(
+    issued.map((i) => i.action),
+    actions.map((a) => a.action)
+  );
+  assert.deepEqual(issued[0]?.payload, actions[0].payload);
+
+  const deferredCatalog = await app.request("/webapp/api/actions/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": validInit },
+    body: JSON.stringify({
+      action: "creator.customs.save_group_catalog",
+      object_type: "creator_profile",
+      object_id: CREATOR_ID,
+      confirm: false,
+    }),
+  });
+  assert.equal(deferredCatalog.status, 400);
+
+  const deferredCollab = await app.request("/webapp/api/actions/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": validInit },
+    body: JSON.stringify({
+      action: "creator.customs.save_collaboration",
+      object_type: "creator_profile",
+      object_id: CREATOR_ID,
+      confirm: false,
+    }),
+  });
+  assert.equal(deferredCollab.status, 400);
 });
