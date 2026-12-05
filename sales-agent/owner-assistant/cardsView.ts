@@ -149,13 +149,17 @@ function maybeWebAppRow(kb: InlineKeyboard, publicBaseUrl: string, label: string
   kb.row().webApp({ text: label, style: "primary" }, url);
 }
 
-/** Bot deep-links into Hub sections (UX §2.C / P5). */
+/**
+ * Bot deep-links into Hub sections (UX §2.C / HF deep_links.hub_sections).
+ * Section ids match DEFAULT_HUB_SECTIONS / HF contract — do not invent.
+ */
 const CREATOR_HUB_SECTION_LINKS: ReadonlyArray<{ section: string; label: string }> = [
   { section: "profile", label: "Профиль" },
   { section: "booking", label: "Бронь" },
   { section: "customs", label: "Кастомы" },
   { section: "live", label: "Лайв" },
   { section: "wallet", label: "Кошелёк" },
+  { section: "earnings", label: "Доход" },
 ];
 
 function maybeCreatorHubButtons(

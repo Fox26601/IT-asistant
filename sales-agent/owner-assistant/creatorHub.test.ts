@@ -16,6 +16,7 @@ import {
   normalizeCustomsGroupOptIns,
   normalizeCustomsGroupPackages,
   normalizeCustomsTemplates,
+  normalizeCreatorDeepLinks,
   normalizeEarningsSummary,
   normalizeTipMenuItems,
   validateCreatorMediaUrl,
@@ -324,6 +325,7 @@ test("buildCreatorsView adds hub section deep-links (P5)", () => {
     ["Кастомы", "customs"],
     ["Лайв", "live"],
     ["Кошелёк", "wallet"],
+    ["Доход", "earnings"],
   ] as const) {
     assert.ok(byLabel[label], `missing section button ${label}`);
     assert.ok(byLabel[label].includes(`creator=${CREATOR_ID}`));
@@ -331,38 +333,106 @@ test("buildCreatorsView adds hub section deep-links (P5)", () => {
   }
 });
 
-test("normalizeEarningsSummary keeps balances + recent from HF", () => {
+test("normalizeEarningsSummary matches HF P5 DTO contract", () => {
   const nested = normalizeEarningsSummary({
     balances: [
       { currency: "USD", accrued_minor: 50000, paid_out_minor: 20000, payable_minor: 30000 },
-      { currency: "EUR", accruedMinor: 1000, paidOutMinor: 0, payableMinor: 1000 },
+      { currency: "EUR", accrued_minor: 1000, paid_out_minor: 0, payable_minor: 1000 },
     ],
     recent: [
-      { id: "e1", kind: "tip", label: "Heart tip", amount_minor: 500, currency: "USD", created_at: "2026-12-05" },
+      {
+        id: "e1",
+        entry_type: "sale_credit",
+        label: "Heart tip",
+        amount_minor: 500,
+        currency: "USD",
+        created_at: "2026-12-05T18:00:00Z",
+      },
     ],
+    payouts_recent: [
+      {
+        id: "p1",
+        entry_type: "payout",
+        amount_minor: 20000,
+        currency: "USD",
+        created_at: "2026-12-01T12:00:00Z",
+        label: "Weekly",
+      },
+    ],
+    unpaid_minor: 30000,
+    currency: "USD",
+    recent_count: 1,
+    needs_payout_wallet: true,
   });
-  assert.equal(nested?.unpaid_minor, 31000);
+  assert.equal(nested?.unpaid_minor, 30000);
   assert.equal(nested?.currency, "USD");
-  assert.equal(nested?.balances?.length, 2);
-  assert.equal(nested?.balances?.[1]?.payable_minor, 1000);
-  assert.equal(nested?.recent?.[0]?.label, "Heart tip");
+  assert.equal(nested?.balances.length, 2);
+  assert.equal(nested?.balances[1]?.payable_minor, 1000);
+  assert.equal(nested?.recent[0]?.entry_type, "sale_credit");
+  assert.equal(nested?.recent[0]?.label, "Heart tip");
+  assert.equal(nested?.payouts_recent[0]?.entry_type, "payout");
   assert.equal(nested?.recent_count, 1);
+  assert.equal(nested?.needs_payout_wallet, true);
 
-  const flatOnly = normalizeEarningsSummary({ unpaid_minor: 12000, currency: "USD", recent_count: 2 });
-  assert.equal(flatOnly?.unpaid_minor, 12000);
-  assert.equal(flatOnly?.recent_count, 2);
+  const empty = normalizeEarningsSummary({
+    balances: [],
+    recent: [],
+    payouts_recent: [],
+    unpaid_minor: 0,
+    recent_count: 0,
+    needs_payout_wallet: false,
+  });
+  assert.deepEqual(empty?.balances, []);
+  assert.deepEqual(empty?.recent, []);
+  assert.deepEqual(empty?.payouts_recent, []);
+  assert.equal(empty?.unpaid_minor, 0);
+  assert.equal(empty?.needs_payout_wallet, false);
 
   const viaFlatten = flattenCreatorCabinetRaw({
     id: CREATOR_ID,
+    admin_path: "/admin?tab=creators",
+    deep_links: {
+      admin: "/admin?tab=creators",
+      catalog_admin: "/admin?tab=creators&catalog=1",
+      collaboration_admin: "/admin?tab=creators&collab=1",
+      hub_sections: {
+        overview: "overview",
+        profile: "profile",
+        media: "media",
+        booking: "booking",
+        customs: "customs",
+        live: "live",
+        wallet: "wallet",
+        earnings: "earnings",
+      },
+    },
     earnings: {
       balances: [{ currency: "USD", payable_minor: 4400, accrued_minor: 4400, paid_out_minor: 0 }],
-      recent_entries: [{ title: "Booking", amountMinor: 4400, currency: "USD", status: "accrued" }],
+      recent: [
+        {
+          id: "r1",
+          entry_type: "booking",
+          label: "Booking",
+          amount_minor: 4400,
+          currency: "USD",
+          created_at: "2026-12-05T10:00:00Z",
+        },
+      ],
+      payouts_recent: [],
+      unpaid_minor: 4400,
+      currency: "USD",
+      recent_count: 1,
+      needs_payout_wallet: false,
     },
   });
   const earn = normalizeEarningsSummary(viaFlatten.earnings);
   assert.equal(earn?.unpaid_minor, 4400);
-  assert.equal(earn?.balances?.[0]?.currency, "USD");
-  assert.equal(earn?.recent?.[0]?.label, "Booking");
+  assert.equal(earn?.balances[0]?.currency, "USD");
+  assert.equal(earn?.recent[0]?.label, "Booking");
+  const links = normalizeCreatorDeepLinks(viaFlatten.deep_links, "/admin?tab=creators");
+  assert.equal(links?.hub_sections.earnings, "earnings");
+  assert.equal(links?.catalog_admin, "/admin?tab=creators&catalog=1");
+  assert.equal(links?.collaboration_admin, "/admin?tab=creators&collab=1");
 });
 
 test("Mini App creator detail falls back to list when HF detail missing", async () => {
@@ -751,9 +821,14 @@ test("Mini App HTML ships S8 Доход + hub empty-states (P5)", async () => {
   assert.ok(html.includes("hubEmptyState"));
   assert.ok(html.includes("Балансы"));
   assert.ok(html.includes("Недавние"));
+  assert.ok(html.includes("payouts_recent") || html.includes("Выплаты (read-only)"));
+  assert.ok(html.includes("needs_payout_wallet"));
+  assert.ok(html.includes("Нужен payout-кошелёк"));
   assert.ok(html.includes("Mass-payout"));
   assert.ok(html.includes("только чтение"));
-  assert.ok(html.includes("Начислений пока нет"));
+  assert.ok(html.includes("entry_type"));
+  assert.ok(html.includes("deep_links"));
+  assert.ok(html.includes("collaboration_admin"));
   assert.ok(html.includes("Пул пуст"));
   assert.ok(html.includes("Меню пусто"));
   assert.ok(html.includes("return renderHubEarnings(c)"));
@@ -807,7 +882,7 @@ test("P5 parity QA: UX §5 sections present in Mini App HTML", async () => {
   }
   assert.ok(!html.includes("creator.mass_payout"));
   assert.ok(!html.includes("creator.live.go_live"));
-  assert.ok(!html.includes("mass-payout"));
+  assert.ok(!html.includes("creator.customs.save_collaboration"));
 });
 
 test("Mini App allowlists profile.patch and set_sort_order via actions/run", async () => {

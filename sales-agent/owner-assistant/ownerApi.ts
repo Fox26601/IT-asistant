@@ -877,8 +877,10 @@ export type CreatorCabinetDetail = {
   payout_wallet_masked?: string;
   payout_network?: string;
   payout_has_extra_id?: boolean;
-  /** Read-only earnings summary (S8). HF may nest balances[] / recent[]. */
+  /** Read-only earnings summary (S8) — HF P5 contract. */
   earnings?: CreatorEarningsSummary;
+  /** P5 deep-link helpers (admin + hub section ids). */
+  deep_links?: CreatorDeepLinks;
   /** true when body came from HF detail endpoint; false for list-field fallback. */
   detail_available: boolean;
   source: "hf" | "list_fallback";
@@ -888,28 +890,60 @@ export type CreatorCabinetDetail = {
 /** Ledger rollup row from HF GET detail `earnings.balances[]`. */
 export type CreatorEarningsBalance = {
   currency: string;
-  accrued_minor?: number;
-  paid_out_minor?: number;
-  payable_minor?: number;
+  accrued_minor: number;
+  paid_out_minor: number;
+  payable_minor: number;
 };
 
-/** Recent earnings line (optional HF P5 polish). */
-export type CreatorEarningsRecent = {
-  id?: string;
-  kind?: string;
+/** Accrual / payout ledger line (`earnings.recent` / `payouts_recent`). */
+export type CreatorEarningsLine = {
+  id: string;
+  entry_type: string;
+  amount_minor: number;
+  currency: string;
+  created_at: string;
   label?: string;
-  amount_minor?: number;
-  currency?: string;
-  status?: string;
-  created_at?: string;
 };
 
+/** HF P5 `creator.earnings` (arrays never null when object present). */
 export type CreatorEarningsSummary = {
-  unpaid_minor?: number;
+  balances: CreatorEarningsBalance[];
+  recent: CreatorEarningsLine[];
+  payouts_recent: CreatorEarningsLine[];
+  unpaid_minor: number;
   currency?: string;
-  recent_count?: number;
-  balances?: CreatorEarningsBalance[];
-  recent?: CreatorEarningsRecent[];
+  recent_count: number;
+  needs_payout_wallet: boolean;
+};
+
+export const DEFAULT_HUB_SECTIONS: CreatorHubSections = {
+  overview: "overview",
+  profile: "profile",
+  media: "media",
+  booking: "booking",
+  customs: "customs",
+  live: "live",
+  wallet: "wallet",
+  earnings: "earnings",
+};
+
+export type CreatorHubSections = {
+  overview: string;
+  profile: string;
+  media: string;
+  booking: string;
+  customs: string;
+  live: string;
+  wallet: string;
+  earnings: string;
+};
+
+/** HF P5 `creator.deep_links`. */
+export type CreatorDeepLinks = {
+  admin: string;
+  catalog_admin: string;
+  collaboration_admin: string;
+  hub_sections: CreatorHubSections;
 };
 
 function asOptionalString(v: unknown): string | undefined {
@@ -1147,9 +1181,9 @@ export function normalizeCustomsGroupPackages(
   return out;
 }
 
-/** Normalize HF earnings.balances[] ledger rows. */
-export function normalizeEarningsBalances(raw: unknown): CreatorEarningsBalance[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
+/** Normalize HF earnings.balances[] (empty array when missing/invalid). */
+export function normalizeEarningsBalances(raw: unknown): CreatorEarningsBalance[] {
+  if (!Array.isArray(raw)) return [];
   const out: CreatorEarningsBalance[] = [];
   for (const item of raw) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
@@ -1157,68 +1191,110 @@ export function normalizeEarningsBalances(raw: unknown): CreatorEarningsBalance[
     const currency = asOptionalString(o.currency) ?? "USD";
     out.push({
       currency,
-      accrued_minor: asOptionalNumber(o.accrued_minor ?? o.accruedMinor),
-      paid_out_minor: asOptionalNumber(o.paid_out_minor ?? o.paidOutMinor),
-      payable_minor: asOptionalNumber(o.payable_minor ?? o.payableMinor),
+      accrued_minor: asOptionalNumber(o.accrued_minor) ?? 0,
+      paid_out_minor: asOptionalNumber(o.paid_out_minor) ?? 0,
+      payable_minor: asOptionalNumber(o.payable_minor) ?? 0,
     });
   }
-  return out.length ? out : undefined;
+  return out;
 }
 
-/** Normalize HF earnings.recent / recent_entries (optional). */
-export function normalizeEarningsRecent(raw: unknown): CreatorEarningsRecent[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  const out: CreatorEarningsRecent[] = [];
+/** Normalize HF earnings.recent / payouts_recent lines (contract fields only). */
+export function normalizeEarningsLines(raw: unknown): CreatorEarningsLine[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CreatorEarningsLine[] = [];
   for (const item of raw) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const o = item as Record<string, unknown>;
+    const id = asOptionalString(o.id) ?? "";
+    const entryType = asOptionalString(o.entry_type) ?? "";
+    const amount = asOptionalNumber(o.amount_minor) ?? 0;
+    const currency = asOptionalString(o.currency) ?? "USD";
+    const createdAt = asOptionalString(o.created_at) ?? "";
+    if (!id && !entryType && !createdAt && amount === 0) continue;
     out.push({
-      id: asOptionalString(o.id),
-      kind: asOptionalString(o.kind ?? o.type),
-      label: asOptionalString(o.label ?? o.title ?? o.description),
-      amount_minor: asOptionalNumber(o.amount_minor ?? o.amountMinor ?? o.payable_minor),
-      currency: asOptionalString(o.currency),
-      status: asOptionalString(o.status),
-      created_at: asOptionalString(o.created_at ?? o.createdAt ?? o.at),
+      id,
+      entry_type: entryType,
+      amount_minor: amount,
+      currency,
+      created_at: createdAt,
+      ...(asOptionalString(o.label) ? { label: asOptionalString(o.label) } : {}),
     });
   }
-  return out.length ? out : undefined;
+  return out;
 }
 
-/** Flatten nested HF earnings into Mini App summary (keeps balances + recent). */
+/** Largest payable across balances (HF unpaid_minor semantics). */
+function highlightPayable(balances: CreatorEarningsBalance[]): {
+  unpaid_minor: number;
+  currency?: string;
+} {
+  let unpaid = 0;
+  let currency: string | undefined;
+  for (const b of balances) {
+    const p = Number(b.payable_minor) || 0;
+    if (p > unpaid) {
+      unpaid = p;
+      currency = b.currency;
+    }
+  }
+  return { unpaid_minor: unpaid, currency };
+}
+
+/**
+ * Flatten nested HF earnings into Mini App summary.
+ * Prefer top-level unpaid_minor / currency / recent_count / needs_payout_wallet.
+ */
 export function normalizeEarningsSummary(raw: unknown): CreatorEarningsSummary | undefined {
   const rec = asRecord(raw);
   if (!rec) return undefined;
   const balances = normalizeEarningsBalances(rec.balances);
-  const recent =
-    normalizeEarningsRecent(rec.recent) ??
-    normalizeEarningsRecent(rec.recent_entries) ??
-    normalizeEarningsRecent(rec.recent_items);
-  let unpaid = asOptionalNumber(rec.unpaid_minor ?? rec.payable_minor);
-  let currency = asOptionalString(rec.currency);
-  let recentCount = asOptionalNumber(rec.recent_count ?? rec.recentCount);
-  if (unpaid == null && balances?.length) {
-    unpaid = balances.reduce((sum, b) => sum + (Number(b.payable_minor) || 0), 0);
-    if (!currency) currency = balances[0]?.currency;
-  }
-  if (recentCount == null) {
-    if (recent) recentCount = recent.length;
-  }
-  if (
-    unpaid == null &&
-    currency == null &&
-    recentCount == null &&
-    !balances?.length &&
-    !recent?.length
-  ) {
-    return undefined;
-  }
+  const recent = normalizeEarningsLines(rec.recent);
+  const payoutsRecent = normalizeEarningsLines(rec.payouts_recent);
+  const highlight = highlightPayable(balances);
+  const unpaid = asOptionalNumber(rec.unpaid_minor) ?? highlight.unpaid_minor;
+  const currency = asOptionalString(rec.currency) ?? highlight.currency;
+  const recentCount = asOptionalNumber(rec.recent_count) ?? recent.length;
+  const needsWallet =
+    asOptionalBool(rec.needs_payout_wallet) ?? false;
   return {
+    balances,
+    recent,
+    payouts_recent: payoutsRecent,
     unpaid_minor: unpaid,
-    currency,
+    ...(currency ? { currency } : {}),
     recent_count: recentCount,
-    ...(balances ? { balances } : {}),
-    ...(recent ? { recent } : {}),
+    needs_payout_wallet: needsWallet,
+  };
+}
+
+/** Normalize HF `deep_links` (fall back to admin_path + default hub_sections). */
+export function normalizeCreatorDeepLinks(
+  raw: unknown,
+  adminPath?: string
+): CreatorDeepLinks | undefined {
+  const rec = asRecord(raw);
+  const admin =
+    asOptionalString(rec?.admin) ??
+    asOptionalString(adminPath) ??
+    "";
+  if (!rec && !admin) return undefined;
+  const hubRaw = asRecord(rec?.hub_sections) ?? {};
+  const hub_sections = {
+    overview: asOptionalString(hubRaw.overview) ?? DEFAULT_HUB_SECTIONS.overview,
+    profile: asOptionalString(hubRaw.profile) ?? DEFAULT_HUB_SECTIONS.profile,
+    media: asOptionalString(hubRaw.media) ?? DEFAULT_HUB_SECTIONS.media,
+    booking: asOptionalString(hubRaw.booking) ?? DEFAULT_HUB_SECTIONS.booking,
+    customs: asOptionalString(hubRaw.customs) ?? DEFAULT_HUB_SECTIONS.customs,
+    live: asOptionalString(hubRaw.live) ?? DEFAULT_HUB_SECTIONS.live,
+    wallet: asOptionalString(hubRaw.wallet) ?? DEFAULT_HUB_SECTIONS.wallet,
+    earnings: asOptionalString(hubRaw.earnings) ?? DEFAULT_HUB_SECTIONS.earnings,
+  };
+  return {
+    admin: admin || asOptionalString(rec?.admin) || "",
+    catalog_admin: asOptionalString(rec?.catalog_admin) ?? admin,
+    collaboration_admin: asOptionalString(rec?.collaboration_admin) ?? admin,
+    hub_sections,
   };
 }
 
@@ -1236,6 +1312,8 @@ export function flattenCreatorCabinetRaw(
   const customs = asRecord(raw.customs) ?? {};
   const wallet = asRecord(raw.wallet) ?? {};
   const earningsFlat = normalizeEarningsSummary(raw.earnings);
+  const adminPath = asOptionalString(raw.admin_path);
+  const deepLinks = normalizeCreatorDeepLinks(raw.deep_links, adminPath);
   const groupOptInCount = asOptionalNumber(
     customs.group_optin_active ?? customs.group_optin_count ?? customs.optin_active
   );
@@ -1364,6 +1442,7 @@ export function flattenCreatorCabinetRaw(
       asOptionalBool(wallet.has_extra_id) ??
       asOptionalBool(wallet.has_extra),
     ...(earningsFlat ? { earnings: earningsFlat } : {}),
+    ...(deepLinks ? { deep_links: deepLinks } : {}),
   };
 }
 
@@ -1475,6 +1554,10 @@ export function normalizeCreatorCabinetDetail(
     payout_network: asOptionalString(flat.payout_network),
     payout_has_extra_id: asOptionalBool(flat.payout_has_extra_id),
     earnings: normalizeEarningsSummary(flat.earnings),
+    deep_links: normalizeCreatorDeepLinks(
+      flat.deep_links,
+      asOptionalString(flat.admin_path)
+    ),
     detail_available: opts.source === "list_fallback" ? false : true,
     source: opts.source ?? "hf",
     actions_enabled: opts.actionsEnabled === true || flat.actions_enabled === true,

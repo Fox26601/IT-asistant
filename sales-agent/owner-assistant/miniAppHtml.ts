@@ -1452,15 +1452,14 @@ export function renderOwnerMiniAppHtml(): string {
           (c.payout_wallet_masked ? " · " + c.payout_wallet_masked : " · не задан")
       );
       const earn = c.earnings;
-      if (earn && (earn.unpaid_minor != null || (earn.balances && earn.balances.length))) {
+      if (earn) {
         const balN = earn.balances && earn.balances.length ? earn.balances.length + " вал." : null;
         lines.push(
           "Доход: к выплате " +
-            (earn.unpaid_minor != null
-              ? fmtMoney(earn.unpaid_minor, earn.currency || "USD")
-              : "—") +
+            fmtMoney(earn.unpaid_minor != null ? earn.unpaid_minor : 0, earn.currency || "USD") +
             (balN ? " · " + balN : "") +
-            (earn.recent_count != null ? " · recent " + earn.recent_count : "")
+            (earn.recent_count != null ? " · recent " + earn.recent_count : "") +
+            (earn.needs_payout_wallet ? " · нужен кошелёк" : "")
         );
       } else {
         lines.push("Доход: нет начислений");
@@ -1838,12 +1837,19 @@ export function renderOwnerMiniAppHtml(): string {
       .catch(() => { img.replaceWith(el("div", { class: "muted", text: "Превью недоступно" })); });
   }
 
-  function adminDeepLink(c) {
-    if (!c.admin_path) return "";
+  function adminDeepLink(c, kind) {
+    const dl = c.deep_links || {};
+    const raw =
+      kind === "catalog"
+        ? dl.catalog_admin || dl.admin || c.admin_path
+        : kind === "collaboration"
+          ? dl.collaboration_admin || dl.admin || c.admin_path
+          : dl.admin || c.admin_path;
+    if (!raw) return "";
     const base = (state.boot && state.boot.site_base) || "";
-    return c.admin_path.startsWith("http")
-      ? c.admin_path
-      : (base ? base.replace(/\/+$/, "") + c.admin_path : c.admin_path);
+    return String(raw).startsWith("http")
+      ? String(raw)
+      : (base ? base.replace(/\/+$/, "") + raw : String(raw));
   }
 
   async function startMediaHandoff(c, kind) {
@@ -2008,7 +2014,7 @@ export function renderOwnerMiniAppHtml(): string {
     }
     wrap.appendChild(bannerCard);
 
-    const adminUrl = adminDeepLink(c);
+    const adminUrl = adminDeepLink(c, "catalog");
     const catalog = el("div", { class: "card" }, [
       el("strong", { text: "Каталог" }),
       el("div", { class: "muted", text: "Выбор из каталога — только в админке." }),
@@ -2018,9 +2024,7 @@ export function renderOwnerMiniAppHtml(): string {
         el("button", {
           class: "btn secondary",
           text: "Из каталога (в админке)",
-          onclick: () => {
-            try { if (tg && tg.openLink) tg.openLink(adminUrl); else window.open(adminUrl, "_blank"); } catch {}
-          },
+          onclick: () => openAdminDeepLink(adminUrl),
         })
       );
     }
@@ -2037,6 +2041,20 @@ export function renderOwnerMiniAppHtml(): string {
     if (!hasWallet) {
       wrap.appendChild(
         hubEmptyState("Кошелёк", "Payout-адрес не задан. Задай кошелёк или открой Доход для сводки.")
+      );
+    }
+    if (c.earnings && c.earnings.needs_payout_wallet) {
+      wrap.appendChild(
+        el("div", { class: "card" }, [
+          el("strong", { text: "Нужен payout-кошелёк" }),
+          el("div", {
+            class: "muted",
+            text:
+              "К выплате " +
+              fmtMoney(c.earnings.unpaid_minor || 0, c.earnings.currency || "USD") +
+              " — без адреса выплаты не уйдут.",
+          }),
+        ])
       );
     }
     const unpaid =
@@ -2081,7 +2099,7 @@ export function renderOwnerMiniAppHtml(): string {
           class: "btn secondary",
           text: "Доход",
           onclick: () => {
-            state.hubSection = "earnings";
+            state.hubSection = hubSectionId(c, "earnings");
             state.hubSubView = "";
             paintCreatorHub(c);
           },
@@ -2091,11 +2109,57 @@ export function renderOwnerMiniAppHtml(): string {
     return wrap;
   }
 
+  function hubSectionId(c, key) {
+    const hs = c.deep_links && c.deep_links.hub_sections;
+    return (hs && hs[key]) || key;
+  }
+
+  function openAdminDeepLink(pathOrUrl) {
+    if (!pathOrUrl) return;
+    const base = (state.boot && state.boot.site_base) || "";
+    const path = String(pathOrUrl).startsWith("http")
+      ? String(pathOrUrl)
+      : (base ? base.replace(/\/+$/, "") + pathOrUrl : pathOrUrl);
+    if (tg && typeof tg.openLink === "function" && path.startsWith("http")) {
+      try { tg.openLink(path); return; } catch {}
+    }
+    if (path.startsWith("http")) window.open(path, "_blank");
+    else notifyAlert(path);
+  }
+
+  function appendEarningsLine(card, r, fallbackCur) {
+    const title = r.label || r.entry_type || r.id || "начисление";
+    const amt =
+      r.amount_minor != null
+        ? fmtMoney(r.amount_minor, r.currency || fallbackCur || "USD")
+        : "—";
+    card.appendChild(
+      el("div", { class: "list-item" }, [
+        el("div", { class: "row" }, [
+          el("span", { text: title }),
+          el("strong", { text: amt }),
+        ]),
+        el("div", {
+          class: "muted",
+          text: [r.entry_type, r.created_at].filter(Boolean).join(" · ") || "—",
+        }),
+      ])
+    );
+  }
+
   function renderHubEarnings(c) {
     if (!c.detail_available) return renderHubStub("Доход");
-    const earn = c.earnings || {};
+    const earn = c.earnings || {
+      balances: [],
+      recent: [],
+      payouts_recent: [],
+      unpaid_minor: 0,
+      recent_count: 0,
+      needs_payout_wallet: false,
+    };
     const balances = Array.isArray(earn.balances) ? earn.balances : [];
     const recent = Array.isArray(earn.recent) ? earn.recent : [];
+    const payouts = Array.isArray(earn.payouts_recent) ? earn.payouts_recent : [];
     const wrap = el("div", { style: "display:flex;flex-direction:column;gap:12px" });
 
     const head = el("div", { class: "card" }, [
@@ -2108,22 +2172,48 @@ export function renderOwnerMiniAppHtml(): string {
         text: "Сводка ledger. Mass-payout / clawback — только в админке, здесь нет.",
       }),
     ]);
-    if (earn.unpaid_minor != null) {
-      head.appendChild(
-        el("div", {
-          class: "row",
-          style: "margin-top:8px",
-        }, [
-          el("span", { class: "muted", text: "К выплате" }),
-          el("strong", { text: fmtMoney(earn.unpaid_minor, earn.currency || "USD") }),
+    head.appendChild(
+      el("div", {
+        class: "row",
+        style: "margin-top:8px",
+      }, [
+        el("span", { class: "muted", text: "К выплате" }),
+        el("strong", {
+          text: fmtMoney(earn.unpaid_minor != null ? earn.unpaid_minor : 0, earn.currency || "USD"),
+        }),
+      ])
+    );
+    wrap.appendChild(head);
+
+    if (earn.needs_payout_wallet) {
+      wrap.appendChild(
+        el("div", { class: "card" }, [
+          el("strong", { text: "Нужен payout-кошелёк" }),
+          el("div", {
+            class: "muted",
+            text: "Есть сумма к выплате, а кошелёк не задан. Укажи адрес в Кошельке.",
+          }),
+          el("button", {
+            class: "btn danger",
+            text: "Кошелёк",
+            onclick: () => {
+              state.hubSection = hubSectionId(c, "wallet");
+              state.hubSubView = "";
+              paintCreatorHub(c);
+            },
+          }),
         ])
       );
     }
-    wrap.appendChild(head);
 
-    if (!balances.length && !recent.length && earn.unpaid_minor == null) {
+    const emptyLedger =
+      !balances.length &&
+      !recent.length &&
+      !payouts.length &&
+      !(Number(earn.unpaid_minor) > 0);
+    if (emptyLedger) {
       wrap.appendChild(
-        hubEmptyState("Пусто", "Начислений пока нет. Когда появятся — balances и recent здесь.")
+        hubEmptyState("Пусто", "Начислений пока нет. balances / recent / payouts_recent пусты.")
       );
     }
 
@@ -2136,12 +2226,7 @@ export function renderOwnerMiniAppHtml(): string {
             el("div", { class: "row" }, [
               el("strong", { text: cur }),
               el("span", {
-                text:
-                  "к выплате " +
-                  fmtMoney(
-                    b.payable_minor != null ? b.payable_minor : 0,
-                    cur
-                  ),
+                text: "к выплате " + fmtMoney(b.payable_minor != null ? b.payable_minor : 0, cur),
               }),
             ]),
             el("div", {
@@ -2154,79 +2239,52 @@ export function renderOwnerMiniAppHtml(): string {
         );
       });
       wrap.appendChild(balCard);
-    } else if (earn.unpaid_minor != null) {
-      wrap.appendChild(
-        hubEmptyState("Балансы", "Детализация по валютам не пришла — показана только сумма к выплате.")
-      );
     }
 
     if (recent.length) {
       const recCard = el("div", { class: "card" }, [
         el("div", { class: "row" }, [
           el("strong", { text: "Недавние" }),
-          earn.recent_count != null
-            ? el("span", { class: "muted", text: String(earn.recent_count) })
-            : null,
+          el("span", {
+            class: "muted",
+            text: String(earn.recent_count != null ? earn.recent_count : recent.length),
+          }),
         ]),
       ]);
-      recent.slice(0, 20).forEach((r) => {
-        const title = r.label || r.kind || r.id || "начисление";
-        const amt =
-          r.amount_minor != null
-            ? fmtMoney(r.amount_minor, r.currency || earn.currency || "USD")
-            : "—";
-        recCard.appendChild(
-          el("div", { class: "list-item" }, [
-            el("div", { class: "row" }, [
-              el("span", { text: title }),
-              el("strong", { text: amt }),
-            ]),
-            el("div", {
-              class: "muted",
-              text:
-                [r.status, r.created_at].filter(Boolean).join(" · ") || "—",
-            }),
-          ])
-        );
-      });
+      recent.slice(0, 20).forEach((r) => appendEarningsLine(recCard, r, earn.currency));
       wrap.appendChild(recCard);
-    } else if (earn.recent_count != null && earn.recent_count > 0) {
-      wrap.appendChild(
-        hubEmptyState(
-          "Недавние",
-          "Счётчик recent: " + earn.recent_count + " — строки не отданы (только count)."
-        )
-      );
-    } else if (balances.length || earn.unpaid_minor != null) {
-      wrap.appendChild(hubEmptyState("Недавние", "Последних операций нет."));
+    } else if (!emptyLedger) {
+      wrap.appendChild(hubEmptyState("Недавние", "Последних начислений нет."));
     }
 
+    if (payouts.length) {
+      const payCard = el("div", { class: "card" }, [
+        el("strong", { text: "Выплаты (read-only)" }),
+        el("div", { class: "muted", text: "Инфо из ledger — без approve / mass-payout." }),
+      ]);
+      payouts.slice(0, 20).forEach((r) => appendEarningsLine(payCard, r, earn.currency));
+      wrap.appendChild(payCard);
+    }
+
+    const adminUrl =
+      (c.deep_links && (c.deep_links.admin || c.deep_links.catalog_admin)) ||
+      c.admin_path;
     const nav = el("div", { class: "card" }, [
       el("div", { class: "row", style: "flex-wrap:wrap;gap:6px" }, [
         el("button", {
-          class: "btn",
+          class: "btn" + (earn.needs_payout_wallet ? " danger" : ""),
           text: "Кошелёк",
           onclick: () => {
-            state.hubSection = "wallet";
+            state.hubSection = hubSectionId(c, "wallet");
             state.hubSubView = "";
             paintCreatorHub(c);
           },
         }),
-        c.admin_path
+        adminUrl
           ? el("button", {
               class: "btn secondary",
               text: "🌐 В админке",
-              onclick: () => {
-                const base = (state.boot && state.boot.site_base) || "";
-                const path = c.admin_path.startsWith("http")
-                  ? c.admin_path
-                  : (base ? base.replace(/\/+$/, "") + c.admin_path : c.admin_path);
-                if (tg && typeof tg.openLink === "function" && path.startsWith("http")) {
-                  try { tg.openLink(path); return; } catch {}
-                }
-                if (path.startsWith("http")) window.open(path, "_blank");
-                else notifyAlert(path);
-              },
+              onclick: () => openAdminDeepLink(adminUrl),
             })
           : null,
       ]),
@@ -3698,6 +3756,24 @@ export function renderOwnerMiniAppHtml(): string {
     if (!personalCount && !optInCount && !packagesCount) {
       wrap.appendChild(
         hubEmptyState("Пусто", "Нет personal / opt-in / пакетов — открой чип и добавь.")
+      );
+    }
+
+    const collabUrl = adminDeepLink(c, "collaboration");
+    if (collabUrl) {
+      wrap.appendChild(
+        el("div", { class: "card" }, [
+          el("strong", { text: "Collaboration" }),
+          el("div", {
+            class: "muted",
+            text: "Редактор collaboration — только в админке (deep_links.collaboration_admin).",
+          }),
+          el("button", {
+            class: "btn secondary",
+            text: "🌐 Collaboration в админке",
+            onclick: () => openAdminDeepLink(collabUrl),
+          }),
+        ])
       );
     }
 
