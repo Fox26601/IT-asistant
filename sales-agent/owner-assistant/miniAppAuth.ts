@@ -126,12 +126,27 @@ export function verifyTelegramInitData(
   };
 }
 
+export type MiniAppDeepLinkOpts = {
+  tab?: string;
+  /** Opens Creator Hub for this creator profile id. */
+  creator?: string;
+  /** Hub section chip: overview|profile|media|booking|customs|live|wallet|earnings */
+  section?: string;
+};
+
 /** Returns HTTPS origin if suitable for Telegram WebApp buttons/menu, else null. */
-export function resolveMiniAppUrl(publicBaseUrl: string, tab?: string): string | null {
+export function resolveMiniAppUrl(
+  publicBaseUrl: string,
+  tabOrOpts?: string | MiniAppDeepLinkOpts
+): string | null {
   const base = publicBaseUrl.trim().replace(/\/+$/, "");
   if (!/^https:\/\//i.test(base)) return null;
   if (/^https:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(base)) return null;
   const url = new URL(`${base}/owner-app`);
-  if (tab) url.searchParams.set("tab", tab);
+  const opts: MiniAppDeepLinkOpts =
+    typeof tabOrOpts === "string" ? { tab: tabOrOpts } : tabOrOpts ?? {};
+  if (opts.tab) url.searchParams.set("tab", opts.tab);
+  if (opts.creator) url.searchParams.set("creator", opts.creator);
+  if (opts.section) url.searchParams.set("section", opts.section);
   return url.toString();
 }

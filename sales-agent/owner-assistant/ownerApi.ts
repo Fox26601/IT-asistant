@@ -745,6 +745,231 @@ export type CreatorList = {
   actions_enabled: boolean;
 };
 
+/** Full creator cabinet DTO from HF GET /api/owner/creators/{id} (P0 read card). */
+export type CreatorCabinetDetail = {
+  id: string;
+  slug: string;
+  display_name: string;
+  enabled: boolean;
+  version: number;
+  kyc_verified: boolean;
+  kyc_verified_at?: string;
+  kyc_under_review?: boolean;
+  kyc_under_review_at?: string;
+  kyc_rejected_at?: string;
+  kyc_reminded_at?: string;
+  owner?: string;
+  created_at: string;
+  admin_path?: string;
+  buttons?: ActionButton[];
+  approve_blocked?: string;
+  tagline?: string;
+  profile_bio?: string;
+  bio?: string;
+  location?: string;
+  specs?: string;
+  about_sort_order?: number;
+  has_avatar?: boolean;
+  has_banner?: boolean;
+  avatar_url?: string;
+  banner_url?: string;
+  webcam_booking_enabled?: boolean;
+  webcam_booking_price_minor?: number;
+  webcam_practices_count?: number;
+  personal_practices_count?: number;
+  personal_customs_count?: number;
+  group_optin?: boolean;
+  live_room_slug?: string;
+  tip_menu_count?: number;
+  admission_fiat_minor?: number;
+  admission_token_minor?: number;
+  payout_wallet_masked?: string;
+  payout_network?: string;
+  earnings?: {
+    unpaid_minor?: number;
+    currency?: string;
+    recent_count?: number;
+  };
+  /** true when body came from HF detail endpoint; false for list-field fallback. */
+  detail_available: boolean;
+  source: "hf" | "list_fallback";
+  actions_enabled: boolean;
+};
+
+function asOptionalString(v: unknown): string | undefined {
+  return typeof v === "string" && v.trim() ? v.trim() : undefined;
+}
+
+function asOptionalBool(v: unknown): boolean | undefined {
+  return typeof v === "boolean" ? v : undefined;
+}
+
+function asOptionalNumber(v: unknown): number | undefined {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+function normalizeCreatorButtons(raw: unknown): ActionButton[] | undefined {
+  if (!Array.isArray(raw) || !raw.length) return undefined;
+  const out: ActionButton[] = [];
+  for (const b of raw) {
+    if (!b || typeof b !== "object" || Array.isArray(b)) continue;
+    const o = b as Record<string, unknown>;
+    const label = asOptionalString(o.label);
+    const token = asOptionalString(o.token);
+    const action = asOptionalString(o.action);
+    if (label && token && action) out.push({ label, token, action });
+  }
+  return out.length ? out : undefined;
+}
+
+/** Builds a read-only Обзор card from pending/enabled list fields when HF detail is missing. */
+export function creatorDetailFromListItem(
+  item: CreatorListItem,
+  actionsEnabled: boolean
+): CreatorCabinetDetail {
+  return {
+    id: item.id,
+    slug: item.slug,
+    display_name: item.display_name,
+    enabled: item.enabled,
+    version: Number(item.version) || 0,
+    kyc_verified: item.kyc_verified === true,
+    kyc_verified_at: item.kyc_verified_at,
+    kyc_under_review: item.kyc_under_review === true,
+    kyc_under_review_at: item.kyc_under_review_at,
+    kyc_reminded_at: item.kyc_reminded_at,
+    owner: item.owner,
+    created_at: item.created_at,
+    admin_path: item.admin_path,
+    buttons: item.buttons,
+    approve_blocked: item.approve_blocked,
+    detail_available: false,
+    source: "list_fallback",
+    actions_enabled: actionsEnabled,
+  };
+}
+
+export function normalizeCreatorCabinetDetail(
+  raw: Partial<CreatorCabinetDetail> & Record<string, unknown>,
+  opts: { actionsEnabled?: boolean; source?: "hf" | "list_fallback" } = {}
+): CreatorCabinetDetail {
+  const earningsRaw =
+    raw.earnings && typeof raw.earnings === "object" && !Array.isArray(raw.earnings)
+      ? (raw.earnings as Record<string, unknown>)
+      : undefined;
+  return {
+    id: String(raw.id ?? ""),
+    slug: String(raw.slug ?? ""),
+    display_name: String(raw.display_name ?? ""),
+    enabled: raw.enabled === true,
+    version: Number(raw.version) || 0,
+    kyc_verified: raw.kyc_verified === true,
+    kyc_verified_at: asOptionalString(raw.kyc_verified_at),
+    kyc_under_review: raw.kyc_under_review === true || Boolean(raw.kyc_under_review_at),
+    kyc_under_review_at: asOptionalString(raw.kyc_under_review_at),
+    kyc_rejected_at: asOptionalString(raw.kyc_rejected_at),
+    kyc_reminded_at: asOptionalString(raw.kyc_reminded_at),
+    owner: asOptionalString(raw.owner),
+    created_at: asOptionalString(raw.created_at) ?? "",
+    admin_path: asOptionalString(raw.admin_path),
+    buttons: normalizeCreatorButtons(raw.buttons),
+    approve_blocked: asOptionalString(raw.approve_blocked),
+    tagline: asOptionalString(raw.tagline),
+    profile_bio: asOptionalString(raw.profile_bio),
+    bio: asOptionalString(raw.bio),
+    location: asOptionalString(raw.location),
+    specs: asOptionalString(raw.specs),
+    about_sort_order: asOptionalNumber(raw.about_sort_order),
+    has_avatar: asOptionalBool(raw.has_avatar) ?? Boolean(raw.avatar_url),
+    has_banner: asOptionalBool(raw.has_banner) ?? Boolean(raw.banner_url),
+    avatar_url: asOptionalString(raw.avatar_url),
+    banner_url: asOptionalString(raw.banner_url),
+    webcam_booking_enabled: asOptionalBool(raw.webcam_booking_enabled),
+    webcam_booking_price_minor: asOptionalNumber(raw.webcam_booking_price_minor),
+    webcam_practices_count: asOptionalNumber(raw.webcam_practices_count),
+    personal_practices_count: asOptionalNumber(raw.personal_practices_count),
+    personal_customs_count: asOptionalNumber(raw.personal_customs_count),
+    group_optin: asOptionalBool(raw.group_optin),
+    live_room_slug: asOptionalString(raw.live_room_slug),
+    tip_menu_count: asOptionalNumber(raw.tip_menu_count),
+    admission_fiat_minor: asOptionalNumber(raw.admission_fiat_minor),
+    admission_token_minor: asOptionalNumber(raw.admission_token_minor),
+    payout_wallet_masked: asOptionalString(raw.payout_wallet_masked),
+    payout_network: asOptionalString(raw.payout_network),
+    earnings: earningsRaw
+      ? {
+          unpaid_minor: asOptionalNumber(earningsRaw.unpaid_minor),
+          currency: asOptionalString(earningsRaw.currency),
+          recent_count: asOptionalNumber(earningsRaw.recent_count),
+        }
+      : undefined,
+    detail_available: opts.source === "list_fallback" ? false : true,
+    source: opts.source ?? "hf",
+    actions_enabled: opts.actionsEnabled === true || raw.actions_enabled === true,
+  };
+}
+
+/**
+ * HF GET /api/owner/creators/{id}. Throws OwnerApiError(not_found) when absent.
+ * Callers should fall back to list fields for P0 until the HF PR is live.
+ */
+export async function fetchCreatorDetail(
+  telegramId: string,
+  creatorId: string,
+  deps?: OwnerApiDeps
+): Promise<CreatorCabinetDetail> {
+  const body = await ownerApiGet<
+    Partial<CreatorCabinetDetail> & {
+      creator?: Partial<CreatorCabinetDetail> & Record<string, unknown>;
+      actions_enabled?: boolean;
+    }
+  >(`/api/owner/creators/${encodeURIComponent(creatorId)}`, telegramId, {}, deps);
+  const nested =
+    body.creator && typeof body.creator === "object" && !Array.isArray(body.creator)
+      ? body.creator
+      : null;
+  const raw = (nested ?? body) as Partial<CreatorCabinetDetail> & Record<string, unknown>;
+  if (!asOptionalString(raw.id) && !asOptionalString(raw.slug)) {
+    throw new OwnerApiError("not_found", 404);
+  }
+  return normalizeCreatorCabinetDetail(
+    { ...raw, id: String(raw.id ?? creatorId) },
+    {
+      source: "hf",
+      actionsEnabled:
+        body.actions_enabled === true ||
+        raw.actions_enabled === true ||
+        Boolean(nested && nested.actions_enabled === true),
+    }
+  );
+}
+
+/** Strict allowlist for creator media thumbs on SITE_BASE_URL (/media/…). */
+export function validateCreatorMediaUrl(
+  rawUrl: string | undefined,
+  allowedSiteBaseUrl: string
+): { ok: true; url: URL } | { ok: false; reason: string } {
+  const candidate = (rawUrl ?? "").trim();
+  const baseStr = allowedSiteBaseUrl.trim().replace(/\/+$/, "");
+  if (!candidate || !baseStr) return { ok: false, reason: "missing_url_or_base" };
+  let target: URL;
+  let allowed: URL;
+  try {
+    target = new URL(candidate, baseStr.endsWith("/") ? baseStr : `${baseStr}/`);
+    allowed = new URL(baseStr);
+  } catch {
+    return { ok: false, reason: "malformed_url" };
+  }
+  if (target.username || target.password) return { ok: false, reason: "userinfo_forbidden" };
+  if (target.protocol !== "https:" && !(allowed.protocol === "http:" && target.protocol === "http:")) {
+    return { ok: false, reason: "protocol_forbidden" };
+  }
+  if (target.origin !== allowed.origin) return { ok: false, reason: "origin_mismatch" };
+  if (!target.pathname.startsWith("/media/")) return { ok: false, reason: "path_not_allowed" };
+  return { ok: true, url: target };
+}
+
 export async function fetchModerationQueue(
   telegramId: string,
   limit = 10,

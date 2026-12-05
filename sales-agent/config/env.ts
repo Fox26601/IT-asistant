@@ -109,6 +109,11 @@ export const config = {
     "SITE_BASE_URL",
     "https://symbolicpleasures.com"
   ).replace(/\/$/, ""),
+  /**
+   * When true (default), Mini App tries HF GET /api/owner/creators/{id}.
+   * On 404 / disabled / errors, falls back to pending-list fields for Обзор.
+   */
+  ownerCreatorDetailEnabled: required("OWNER_CREATOR_DETAIL_ENABLED", "true") === "true",
   /** Same secret as site SALES_AGENT_WEBHOOK_SECRET; falls back to WEBHOOK_SECRET. */
   siteWebhookSecret:
     required("SITE_WEBHOOK_SECRET") ||

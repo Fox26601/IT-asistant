@@ -149,6 +149,20 @@ function maybeWebAppRow(kb: InlineKeyboard, publicBaseUrl: string, label: string
   kb.row().webApp({ text: label, style: "primary" }, url);
 }
 
+function maybeCreatorHubButtons(
+  kb: InlineKeyboard,
+  publicBaseUrl: string,
+  creatorId: string,
+  adminDeepLink: string
+): void {
+  const hubUrl = resolveMiniAppUrl(publicBaseUrl, { tab: "queue", creator: creatorId });
+  const hasAdmin = adminDeepLink.startsWith("http");
+  if (!hubUrl && !hasAdmin) return;
+  kb.row();
+  if (hubUrl) kb.webApp({ text: "📂 Карточка", style: "primary" }, hubUrl);
+  if (hasAdmin) kb.url("🌐 В админке", adminDeepLink);
+}
+
 function addPaginationRow(
   kb: InlineKeyboard,
   prefix: string,
@@ -659,9 +673,7 @@ export function buildCreatorsView(opts: {
     }
   }
   const deep = adminLink(opts.adminBaseUrl, item.admin_path, "/admin?tab=creators");
-  if (deep.startsWith("http")) {
-    kb.row().url("🌐 В админке", deep);
-  }
+  maybeCreatorHubButtons(kb, opts.publicBaseUrl, item.id, deep);
   kb.row().copyText("📋 ID креатора", item.id);
   addPaginationRow(kb, `ov:c:${stCode}`, page, opts.list.items.length, `ov:c:${stCode}:${page}`);
   maybeWebAppRow(kb, opts.publicBaseUrl, "🚀 Креаторы в Панели", "queue");

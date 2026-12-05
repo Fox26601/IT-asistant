@@ -78,6 +78,14 @@ export function renderOwnerMiniAppHtml(): string {
     .kpi-sub { font-size: 11px; color: var(--hint); }
     .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
     .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+    .chips.scroll {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      padding-bottom: 2px;
+      scrollbar-width: none;
+    }
+    .chips.scroll::-webkit-scrollbar { display: none; }
     .chip {
       border: 1px solid var(--border);
       background: var(--bg2);
@@ -87,8 +95,23 @@ export function renderOwnerMiniAppHtml(): string {
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
+      white-space: nowrap;
+      flex: 0 0 auto;
     }
     .chip.active { background: var(--btn); color: var(--btn-text); border-color: transparent; }
+    .thumb {
+      width: 56px;
+      height: 56px;
+      border-radius: 12px;
+      object-fit: cover;
+      background: var(--bg);
+      border: 1px solid var(--border);
+    }
+    .thumb.banner {
+      width: 100%;
+      height: 72px;
+      border-radius: 10px;
+    }
     input[type="text"], input[type="search"], textarea {
       width: 100%;
       border: 1px solid var(--border);
@@ -204,6 +227,29 @@ export function renderOwnerMiniAppHtml(): string {
   const initialTab = ["digest", "orders", "queue", "support", "system"].includes(params.get("tab"))
     ? params.get("tab")
     : "digest";
+  const HUB_SECTIONS = [
+    { id: "overview", label: "Обзор" },
+    { id: "profile", label: "Профиль" },
+    { id: "media", label: "Медиа" },
+    { id: "booking", label: "Бронь" },
+    { id: "customs", label: "Кастомы" },
+    { id: "live", label: "Лайв" },
+    { id: "wallet", label: "Кошелёк" },
+    { id: "earnings", label: "Доход" },
+  ];
+  const SECTION_ALIASES = {
+    overview: "overview", обзор: "overview",
+    profile: "profile", профиль: "profile",
+    media: "media", медиа: "media",
+    booking: "booking", бронь: "booking",
+    customs: "customs", кастомы: "customs",
+    live: "live", лайв: "live",
+    wallet: "wallet", кошелёк: "wallet", кошелек: "wallet",
+    earnings: "earnings", доход: "earnings",
+  };
+  const deepCreator = (params.get("creator") || "").trim();
+  const deepSectionRaw = (params.get("section") || "overview").trim().toLowerCase();
+  const deepSection = SECTION_ALIASES[deepSectionRaw] || "overview";
 
   const state = {
     tab: initialTab,
@@ -222,6 +268,9 @@ export function renderOwnerMiniAppHtml(): string {
     disputeResult: null,
     error: "",
     loading: false,
+    hubCreatorId: deepCreator || "",
+    hubSection: deepSection,
+    hubDetail: null,
   };
 
   const mainEl = document.getElementById("app-main");
@@ -307,6 +356,8 @@ export function renderOwnerMiniAppHtml(): string {
   function closeDrawer() {
     drawerEl.classList.remove("open");
     drawerEl.innerHTML = "";
+    state.hubCreatorId = "";
+    state.hubDetail = null;
     if (tg && tg.BackButton) {
       try { tg.BackButton.hide(); } catch {}
     }
@@ -757,14 +808,25 @@ export function renderOwnerMiniAppHtml(): string {
           ]),
           it.owner ? el("div", { class: "muted", text: it.owner }) : null,
         ]);
+        const btns = el("div", { class: "row", style: "flex-wrap:wrap;gap:6px;margin-top:8px" });
+        btns.appendChild(
+          el("button", {
+            class: "btn",
+            text: "Карточка",
+            onclick: async (ev) => {
+              ev.stopPropagation();
+              await openCreatorHub(it.id);
+            },
+          })
+        );
         if (flags.assistant_enabled && cr.actions_enabled) {
-          const btns = el("div", { class: "row", style: "flex-wrap:wrap;gap:6px;margin-top:8px" });
           const addBtn = (cls, label, action, confirm) => {
             btns.appendChild(
               el("button", {
                 class: "btn " + cls,
                 text: label,
-                onclick: async () => {
+                onclick: async (ev) => {
+                  ev.stopPropagation();
                   try {
                     await runAction({ action: action, object_type: "creator_profile", object_id: it.id }, confirm);
                     await loadTabData("queue");
@@ -785,8 +847,8 @@ export function renderOwnerMiniAppHtml(): string {
           } else if (it.enabled) {
             addBtn("danger", "Отключить", "creator.disable", "Отключить креатора @" + it.slug + "?");
           }
-          if (btns.childNodes.length) box.appendChild(btns);
         }
+        box.appendChild(btns);
         cCard.appendChild(box);
       });
     } else {
@@ -845,6 +907,261 @@ export function renderOwnerMiniAppHtml(): string {
       );
     }
     mainEl.appendChild(dCard);
+  }
+
+  function fmtUsdFromMinor(minor) {
+    if (minor === undefined || minor === null || !Number.isFinite(Number(minor))) return "—";
+    return "$" + (Number(minor) / 100).toFixed(2);
+  }
+
+  function creatorKycBadge(c) {
+    if (c.kyc_verified) return el("span", { class: "badge ok", text: "KYC✓" });
+    if (c.kyc_under_review) return el("span", { class: "badge warn", text: "На проверке" });
+    return el("span", { class: "badge danger", text: "Нет KYC" });
+  }
+
+  function appendCreatorActionButtons(container, c, after) {
+    const flags = (state.boot && state.boot.flags) || {};
+    if (!(flags.assistant_enabled && c.actions_enabled)) return;
+    const addBtn = (cls, label, action, confirm) => {
+      container.appendChild(
+        el("button", {
+          class: "btn " + cls,
+          text: label,
+          onclick: async () => {
+            try {
+              await runAction({ action: action, object_type: "creator_profile", object_id: c.id }, confirm);
+              if (after) await after();
+            } catch (e) { notifyAlert(e.message); }
+          },
+        })
+      );
+    };
+    if (!c.enabled && c.kyc_verified) {
+      addBtn("success", "Активировать", "creator.approve", "Активировать креатора @" + c.slug + "?");
+    } else if (!c.enabled && !c.kyc_verified) {
+      addBtn("success", "KYC подтверждён", "creator.kyc_verify", "Отметить KYC подтверждённым для @" + c.slug + "?");
+      if (!c.kyc_under_review) {
+        addBtn("", "На проверке", "creator.kyc_review", "Пометить KYC «на проверке» для @" + c.slug + "?");
+      }
+      addBtn("", "Напомнить", "creator.kyc_remind", "Отправить напоминание о верификации @" + c.slug + "?");
+      addBtn("danger", "Отклонить", "creator.reject", "Отклонить заявку @" + c.slug + "?");
+    } else if (c.enabled) {
+      addBtn("danger", "Отключить", "creator.disable", "Отключить креатора @" + c.slug + "?");
+    }
+  }
+
+  function renderHubStub(title) {
+    return el("div", { class: "card" }, [
+      el("strong", { text: title }),
+      el("div", { class: "muted", text: "Скоро правка — пока только просмотр. Полный кабинет придёт в следующих фазах." }),
+    ]);
+  }
+
+  function renderHubOverview(c) {
+    const wrap = el("div", { style: "display:flex;flex-direction:column;gap:12px" });
+    const head = el("div", { class: "card" }, [
+      el("div", { class: "row" }, [
+        el("strong", { text: "@" + c.slug + (c.display_name ? " · " + c.display_name : "") }),
+        el("div", { class: "chips" }, [
+          el("span", { class: "badge " + (c.enabled ? "ok" : "warn"), text: c.enabled ? "Вкл" : "Выкл" }),
+          creatorKycBadge(c),
+        ]),
+      ]),
+      el("div", { class: "muted", text: "v" + (c.version || 0) + (c.created_at ? " · создан " + c.created_at : "") }),
+      c.owner ? el("div", { class: "muted", text: "Владелец: " + c.owner }) : null,
+      !c.detail_available
+        ? el("div", { class: "muted", text: "Сводка кабинета ограничена: полный GET detail ещё не на сайте — показаны поля из очереди." })
+        : null,
+    ]);
+    wrap.appendChild(head);
+
+    const actions = el("div", { class: "card" }, [el("strong", { text: "Быстрые действия" })]);
+    const actionRow = el("div", { class: "row", style: "flex-wrap:wrap;gap:6px;margin-top:8px" });
+    appendCreatorActionButtons(actionRow, c, async () => {
+      await openCreatorHub(c.id, state.hubSection);
+      await loadTabData("queue");
+    });
+    if (c.admin_path) {
+      actionRow.appendChild(
+        el("button", {
+          class: "btn secondary",
+          text: "🌐 В админке",
+          onclick: () => {
+            const base = (state.boot && state.boot.site_base) || "";
+            const path = c.admin_path.startsWith("http")
+              ? c.admin_path
+              : (base ? base.replace(/\/+$/, "") + c.admin_path : c.admin_path);
+            if (tg && typeof tg.openLink === "function" && path.startsWith("http")) {
+              try { tg.openLink(path); return; } catch {}
+            }
+            if (path.startsWith("http")) window.open(path, "_blank");
+            else notifyAlert(path);
+          },
+        })
+      );
+    }
+    actions.appendChild(actionRow);
+    wrap.appendChild(actions);
+
+    const summary = el("div", { class: "card" }, [el("strong", { text: "Сводка кабинета" })]);
+    const lines = [];
+    if (c.detail_available) {
+      lines.push("Профиль: " + (c.tagline || c.profile_bio || c.bio ? "заполнен" : "пусто") + " · avatar " + (c.has_avatar ? "✓" : "—"));
+      const cam = c.webcam_booking_enabled === true ? "ON" : c.webcam_booking_enabled === false ? "OFF" : "—";
+      lines.push(
+        "Бронь: webcam " + cam +
+          " · " + fmtUsdFromMinor(c.webcam_booking_price_minor) + "/10м" +
+          " · " + (c.webcam_practices_count != null ? c.webcam_practices_count : "—") + " усл."
+      );
+      lines.push(
+        "Кастомы: " + (c.personal_customs_count != null ? c.personal_customs_count : "—") + " personal" +
+          (c.group_optin === true ? " · group opt-in" : c.group_optin === false ? " · group off" : "")
+      );
+      lines.push(
+        "Лайв: tip-menu " + (c.tip_menu_count != null ? c.tip_menu_count : "—") +
+          " · admission " + fmtUsdFromMinor(c.admission_fiat_minor)
+      );
+      lines.push(
+        "Кошелёк: " + (c.payout_network || "—") +
+          (c.payout_wallet_masked ? " · " + c.payout_wallet_masked : "")
+      );
+    } else {
+      lines.push("Профиль / бронь / кастомы / лайв / кошелёк: ждут HF GET /api/owner/creators/{id}.");
+      lines.push("KYC и статус выше — из очереди (Ждут / Активные).");
+    }
+    lines.forEach((t) => summary.appendChild(el("div", { class: "muted", text: t })));
+    wrap.appendChild(summary);
+    return wrap;
+  }
+
+  function renderHubProfile(c) {
+    if (!c.detail_available) return renderHubStub("Профиль");
+    const card = el("div", { class: "card" }, [
+      el("strong", { text: "Профиль" }),
+      el("div", { class: "muted", text: "Скоро правка" }),
+    ]);
+    const rows = [
+      ["Ник", "@" + c.slug],
+      ["Имя", c.display_name || "—"],
+      ["Слоган", c.tagline || "—"],
+      ["Bio профиля", c.profile_bio || "—"],
+      ["О себе", c.bio || "—"],
+      ["Локация", c.location || "—"],
+      ["Спеки", c.specs || "—"],
+      ["Порядок", c.about_sort_order != null ? String(c.about_sort_order) : "—"],
+    ];
+    rows.forEach(([k, v]) => {
+      card.appendChild(el("div", { class: "row" }, [
+        el("span", { class: "muted", text: k }),
+        el("span", { text: v }),
+      ]));
+    });
+    return card;
+  }
+
+  function attachAuthedThumb(img, kind, creatorId, directUrl) {
+    if (directUrl && /^https?:\/\//i.test(directUrl)) {
+      img.src = directUrl;
+      return;
+    }
+    img.alt = kind;
+    fetch("/webapp/api/creators/" + encodeURIComponent(creatorId) + "/media/" + kind, {
+      headers: { "X-Telegram-Init-Data": initData },
+    })
+      .then((res) => (res.ok ? res.blob() : Promise.reject()))
+      .then((blob) => { img.src = URL.createObjectURL(blob); })
+      .catch(() => { img.replaceWith(el("div", { class: "muted", text: "Превью недоступно" })); });
+  }
+
+  function renderHubMedia(c) {
+    if (!c.detail_available) return renderHubStub("Медиа");
+    const card = el("div", { class: "card" }, [
+      el("strong", { text: "Медиа" }),
+      el("div", { class: "muted", text: "Скоро правка · превью read-only" }),
+    ]);
+    if (c.has_avatar || c.avatar_url) {
+      card.appendChild(el("div", { class: "muted", text: "Аватар" }));
+      const img = el("img", { class: "thumb", alt: "avatar" });
+      card.appendChild(img);
+      attachAuthedThumb(img, "avatar", c.id, c.avatar_url);
+    } else {
+      card.appendChild(el("div", { class: "muted", text: "Аватар: нет" }));
+    }
+    if (c.has_banner || c.banner_url) {
+      card.appendChild(el("div", { class: "muted", text: "Баннер" }));
+      const img = el("img", { class: "thumb banner", alt: "banner" });
+      card.appendChild(img);
+      attachAuthedThumb(img, "banner", c.id, c.banner_url);
+    } else {
+      card.appendChild(el("div", { class: "muted", text: "Баннер: нет" }));
+    }
+    return card;
+  }
+
+  function renderHubSectionBody(c) {
+    switch (state.hubSection) {
+      case "profile": return renderHubProfile(c);
+      case "media": return renderHubMedia(c);
+      case "booking": return renderHubStub("Бронь");
+      case "customs": return renderHubStub("Кастомы");
+      case "live": return renderHubStub("Лайв");
+      case "wallet": return renderHubStub("Кошелёк");
+      case "earnings": return renderHubStub("Доход");
+      default: return renderHubOverview(c);
+    }
+  }
+
+  function paintCreatorHub(c) {
+    openDrawer((box) => {
+      box.appendChild(
+        el("div", { class: "row" }, [
+          el("strong", { text: "← Очередь · Карточка" }),
+          el("button", {
+            class: "btn secondary",
+            text: "Закрыть",
+            onclick: () => {
+              state.hubCreatorId = "";
+              state.hubDetail = null;
+              closeDrawer();
+            },
+          }),
+        ])
+      );
+      const chips = el("div", { class: "chips scroll" });
+      HUB_SECTIONS.forEach((sec) => {
+        chips.appendChild(
+          el("button", {
+            class: "chip" + (state.hubSection === sec.id ? " active" : ""),
+            text: sec.label,
+            onclick: () => {
+              state.hubSection = sec.id;
+              paintCreatorHub(c);
+            },
+          })
+        );
+      });
+      box.appendChild(chips);
+      box.appendChild(renderHubSectionBody(c));
+    });
+  }
+
+  async function openCreatorHub(creatorId, section) {
+    if (!creatorId) return;
+    haptic("impact", "light");
+    state.hubCreatorId = creatorId;
+    if (section) state.hubSection = section;
+    openDrawer((box) => box.appendChild(el("div", { class: "card", text: "Загрузка карточки…" })));
+    try {
+      const res = await api("/webapp/api/creators/" + encodeURIComponent(creatorId));
+      state.hubDetail = res.creator;
+      paintCreatorHub(res.creator);
+    } catch (e) {
+      openDrawer((box) => {
+        box.appendChild(el("div", { class: "err-banner", text: e.message }));
+        box.appendChild(el("button", { class: "btn secondary", text: "Закрыть", onclick: closeDrawer }));
+      });
+    }
   }
 
   async function openThreadDrawer(threadId) {
@@ -1023,6 +1340,9 @@ export function renderOwnerMiniAppHtml(): string {
       hdrTitle.textContent = "Панель владельца";
       hdrSub.textContent = (u.first_name || "Owner") + (u.username ? " @" + u.username : "") + " · ID " + u.id;
       await loadTabData(state.tab);
+      if (state.hubCreatorId) {
+        await openCreatorHub(state.hubCreatorId, state.hubSection);
+      }
     } catch (e) {
       hdrSub.textContent = "Доступ запрещён";
       state.error = "Не удалось авторизоваться через Telegram Mini App: " + e.message;
