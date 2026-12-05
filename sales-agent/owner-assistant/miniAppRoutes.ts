@@ -7,7 +7,9 @@ import { verifyTelegramInitData } from "./miniAppAuth.js";
 import { renderOwnerMiniAppHtml } from "./miniAppHtml.js";
 import {
   OwnerApiError,
+  creatorDetailFromListItem,
   executeOwnerAction,
+  fetchCreatorDetail,
   fetchDigest,
   fetchHealth,
   fetchModerationQueue,
@@ -23,6 +25,8 @@ import {
   ownerApiErrorText,
   probeSiteReady,
   stepOwnerAction,
+  validateCreatorMediaUrl,
+  type CreatorCabinetDetail,
   type CreatorList,
   type ExecuteActionResult,
   type IntakePauseStatus,
@@ -39,6 +43,8 @@ import {
   type SupportSummary,
   type SupportThreadDetail,
 } from "./ownerApi.js";
+
+const CREATOR_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 const ALLOWED_MINIAPP_ACTIONS: ReadonlySet<string> = new Set([
   "intake.set_pause",
@@ -71,12 +77,16 @@ export type MiniAppDeps = {
   stuck(ownerId: string, limit: number): Promise<OwnerStuckReport>;
   moderation(ownerId: string, limit: number): Promise<ModerationQueue>;
   creators(ownerId: string, state: "pending" | "enabled", limit: number): Promise<CreatorList>;
+  creatorDetail(ownerId: string, creatorId: string): Promise<CreatorCabinetDetail>;
+  creatorDetailEnabled: boolean;
+  siteBaseUrl: string;
   supportSummary(ownerId: string): Promise<SupportSummary>;
   supportThread(ownerId: string, threadId: string): Promise<SupportThreadDetail>;
   dispute(ownerId: string, id: string): Promise<OwnerDisputeStatus>;
   issue(ownerId: string, input: IssueActionInput): Promise<IssueActionResult>;
   step(ownerId: string, token: string, idemKey?: string): Promise<StepActionResult>;
   execute(ownerId: string, token: string, idemKey?: string): Promise<ExecuteActionResult>;
+  fetchMedia?(url: string): Promise<Response>;
 };
 
 export function defaultMiniAppDeps(): MiniAppDeps {
@@ -97,6 +107,9 @@ export function defaultMiniAppDeps(): MiniAppDeps {
     stuck: (id, limit) => fetchStuck(id, limit),
     moderation: (id, limit) => fetchModerationQueue(id, limit),
     creators: (id, state, limit) => fetchPendingCreators(id, state, limit),
+    creatorDetail: (id, creatorId) => fetchCreatorDetail(id, creatorId),
+    creatorDetailEnabled: config.ownerCreatorDetailEnabled,
+    siteBaseUrl: config.siteBaseUrl,
     supportSummary: (id) => fetchSupportSummary(id),
     supportThread: (id, threadId) => fetchSupportThread(id, threadId),
     dispute: (id, disputeId) => fetchOwnerDispute(id, disputeId),
@@ -104,6 +117,44 @@ export function defaultMiniAppDeps(): MiniAppDeps {
     step: (id, token, idem) => stepOwnerAction(id, token, idem),
     execute: (id, token, idem) => executeOwnerAction(id, token, idem),
   };
+}
+
+async function resolveCreatorDetail(
+  deps: MiniAppDeps,
+  ownerId: string,
+  creatorId: string
+): Promise<CreatorCabinetDetail> {
+  if (deps.creatorDetailEnabled) {
+    try {
+      return await deps.creatorDetail(ownerId, creatorId);
+    } catch (err) {
+      const kind = err instanceof OwnerApiError ? err.kind : "";
+      if (
+        kind !== "not_found" &&
+        kind !== "disabled" &&
+        kind !== "upstream" &&
+        kind !== "not_configured"
+      ) {
+        throw err;
+      }
+      /* HF detail not live yet — use pending list fields for Обзор. */
+    }
+  }
+  for (const state of ["pending", "enabled"] as const) {
+    const list = await deps.creators(ownerId, state, 50);
+    const hit = list.items.find((it) => it.id === creatorId);
+    if (hit) return creatorDetailFromListItem(hit, list.actions_enabled);
+  }
+  throw new OwnerApiError("not_found", 404);
+}
+
+function siteMediaCspSrc(siteBaseUrl: string): string {
+  try {
+    const origin = new URL(siteBaseUrl).origin;
+    return origin && origin !== "null" ? ` ${origin}` : "";
+  } catch {
+    return "";
+  }
 }
 
 function mapApiError(c: Context, err: unknown) {
@@ -141,10 +192,12 @@ export function mountMiniAppRoutes(app: Hono, overrides: Partial<MiniAppDeps> = 
   const getDeps = (): MiniAppDeps => ({ ...defaultMiniAppDeps(), ...overrides });
 
   app.get("/owner-app", (c) => {
+    const deps = getDeps();
+    const mediaSrc = siteMediaCspSrc(deps.siteBaseUrl);
     c.header("Cache-Control", "no-store");
     c.header(
       "Content-Security-Policy",
-      "default-src 'self'; script-src 'unsafe-inline' https://telegram.org; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org"
+      `default-src 'self'; script-src 'unsafe-inline' https://telegram.org; style-src 'unsafe-inline'; img-src 'self' data:${mediaSrc}; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org`
     );
     return c.html(renderOwnerMiniAppHtml());
   });
@@ -197,7 +250,9 @@ export function mountMiniAppRoutes(app: Hono, overrides: Partial<MiniAppDeps> = 
         flags: {
           assistant_enabled: auth.deps.assistantEnabled,
           mail_enabled: auth.deps.mailEnabled,
+          creator_detail_enabled: auth.deps.creatorDetailEnabled,
         },
+        site_base: auth.deps.siteBaseUrl,
         digest_daily,
         health,
         site_ready,
@@ -288,6 +343,54 @@ export function mountMiniAppRoutes(app: Hono, overrides: Partial<MiniAppDeps> = 
     const state = c.req.query("state") === "enabled" ? "enabled" : "pending";
     try {
       return c.json({ ok: true, creators: await auth.deps.creators(auth.ownerId, state, 20) });
+    } catch (err) {
+      return mapApiError(c, err);
+    }
+  });
+
+  app.get("/webapp/api/creators/:id", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    const creatorId = c.req.param("id");
+    if (!CREATOR_ID_RE.test(creatorId)) {
+      return c.json({ ok: false, error: "bad_request", message: "Некорректный креатор." }, 400);
+    }
+    try {
+      const creator = await resolveCreatorDetail(auth.deps, auth.ownerId, creatorId);
+      return c.json({ ok: true, creator });
+    } catch (err) {
+      return mapApiError(c, err);
+    }
+  });
+
+  app.get("/webapp/api/creators/:id/media/:kind", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    const creatorId = c.req.param("id");
+    const kind = c.req.param("kind");
+    if (!CREATOR_ID_RE.test(creatorId) || (kind !== "avatar" && kind !== "banner")) {
+      return c.json({ ok: false, error: "bad_request", message: "Некорректный медиа-запрос." }, 400);
+    }
+    try {
+      const creator = await resolveCreatorDetail(auth.deps, auth.ownerId, creatorId);
+      const rawUrl = kind === "avatar" ? creator.avatar_url : creator.banner_url;
+      const checked = validateCreatorMediaUrl(rawUrl, auth.deps.siteBaseUrl);
+      if (!checked.ok) {
+        return c.json({ ok: false, error: "not_found", message: "Превью недоступно." }, 404);
+      }
+      const fetchImpl = auth.deps.fetchMedia ?? fetch;
+      const upstream = await fetchImpl(checked.url.toString());
+      if (!upstream.ok) {
+        return c.json({ ok: false, error: "upstream", message: "Не удалось загрузить превью." }, 502);
+      }
+      const contentType = upstream.headers.get("content-type") || "application/octet-stream";
+      if (!/^image\//i.test(contentType)) {
+        return c.json({ ok: false, error: "upstream", message: "Некорректный тип превью." }, 502);
+      }
+      const buf = await upstream.arrayBuffer();
+      c.header("Cache-Control", "private, max-age=300");
+      c.header("Content-Type", contentType);
+      return c.body(buf);
     } catch (err) {
       return mapApiError(c, err);
     }

@@ -1,0 +1,387 @@
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { test } from "node:test";
+import { Hono } from "hono";
+import { resolveMiniAppUrl } from "./miniAppAuth.js";
+import { buildCreatorsView } from "./cardsView.js";
+import { mountMiniAppRoutes, type MiniAppDeps } from "./miniAppRoutes.js";
+import {
+  OwnerApiError,
+  creatorDetailFromListItem,
+  normalizeCreatorCabinetDetail,
+  validateCreatorMediaUrl,
+  type CreatorList,
+  type CreatorListItem,
+} from "./ownerApi.js";
+
+const BOT_TOKEN = "123456:ABC-DEF";
+const OWNER_ID = 390914758;
+const NOW_SEC = 1_700_000_000;
+const CREATOR_ID = "5a1c2d3e-aaaa-4bbb-8ccc-0123456789cd";
+
+function signInitData(fields: Record<string, string>): string {
+  const params = new URLSearchParams(fields);
+  const pairs: string[] = [];
+  for (const [k, v] of params.entries()) pairs.push(`${k}=${v}`);
+  pairs.sort();
+  const secretKey = createHmac("sha256", "WebAppData").update(BOT_TOKEN, "utf8").digest();
+  const hash = createHmac("sha256", secretKey).update(pairs.join("\n"), "utf8").digest("hex");
+  params.set("hash", hash);
+  return params.toString();
+}
+
+const LIST_ITEM: CreatorListItem = {
+  id: CREATOR_ID,
+  slug: "kira",
+  display_name: "Kira",
+  enabled: false,
+  version: 3,
+  kyc_verified: true,
+  kyc_verified_at: "2026-12-04T10:00:00Z",
+  owner: "k***@mail.com",
+  created_at: "2026-11-02T00:00:00Z",
+  admin_path: "/admin?tab=creators&creator_search=kira#admin-creator-1",
+  buttons: [{ label: "✅ Активировать", token: "oa:approve", action: "creator.approve" }],
+};
+
+const CREATORS: CreatorList = {
+  state: "pending",
+  total: 1,
+  actions_enabled: true,
+  items: [LIST_ITEM],
+};
+
+test("resolveMiniAppUrl deep-links creator hub with section", () => {
+  assert.equal(
+    resolveMiniAppUrl("https://bot.example.com/", { tab: "queue", creator: CREATOR_ID, section: "media" }),
+    `https://bot.example.com/owner-app?tab=queue&creator=${CREATOR_ID}&section=media`
+  );
+  assert.equal(resolveMiniAppUrl("https://bot.example.com/", "queue"), "https://bot.example.com/owner-app?tab=queue");
+});
+
+test("creatorDetailFromListItem marks list fallback for Обзор", () => {
+  const d = creatorDetailFromListItem(LIST_ITEM, true);
+  assert.equal(d.detail_available, false);
+  assert.equal(d.source, "list_fallback");
+  assert.equal(d.slug, "kira");
+  assert.equal(d.actions_enabled, true);
+  assert.equal(d.kyc_verified, true);
+});
+
+test("normalizeCreatorCabinetDetail maps HF cabinet DTO", () => {
+  const d = normalizeCreatorCabinetDetail(
+    {
+      id: CREATOR_ID,
+      slug: "kira",
+      display_name: "Kira",
+      enabled: true,
+      version: 42,
+      kyc_verified: true,
+      owner: "k***@mail.com",
+      created_at: "2026-11-02T00:00:00Z",
+      tagline: "Soft evenings",
+      has_avatar: true,
+      avatar_url: "https://symbolicpleasures.com/media/creator-cards/kira.jpeg",
+      webcam_booking_enabled: true,
+      webcam_booking_price_minor: 2500,
+      webcam_practices_count: 4,
+      personal_customs_count: 3,
+      group_optin: true,
+      tip_menu_count: 6,
+      admission_fiat_minor: 0,
+      payout_network: "symp",
+      payout_wallet_masked: "0x…a1b2",
+      earnings: { unpaid_minor: 12000, currency: "USD", recent_count: 2 },
+      actions_enabled: true,
+    },
+    { source: "hf" }
+  );
+  assert.equal(d.detail_available, true);
+  assert.equal(d.source, "hf");
+  assert.equal(d.webcam_booking_price_minor, 2500);
+  assert.equal(d.earnings?.unpaid_minor, 12000);
+  assert.equal(d.has_avatar, true);
+});
+
+test("validateCreatorMediaUrl allows only SITE_BASE_URL /media paths", () => {
+  const ok = validateCreatorMediaUrl(
+    "https://symbolicpleasures.com/media/creator-cards/kira.jpeg",
+    "https://symbolicpleasures.com"
+  );
+  assert.equal(ok.ok, true);
+  const badHost = validateCreatorMediaUrl("https://evil.example/media/x.jpeg", "https://symbolicpleasures.com");
+  assert.equal(badHost.ok, false);
+  const badPath = validateCreatorMediaUrl("https://symbolicpleasures.com/admin/secret", "https://symbolicpleasures.com");
+  assert.equal(badPath.ok, false);
+});
+
+test("buildCreatorsView adds Карточка web_app and В админке", () => {
+  const card = buildCreatorsView({
+    list: CREATORS,
+    state: "pending",
+    page: 0,
+    assistantEnabled: true,
+    adminBaseUrl: "https://symbolicpleasures.com",
+    publicBaseUrl: "https://bot.example.com",
+  });
+  const flat = card.replyMarkup.inline_keyboard.flat();
+  const hub = flat.find((b) => "web_app" in b && (b as any).text?.includes("Карточка"));
+  assert.ok(hub);
+  assert.ok((hub as any).web_app.url.includes(`creator=${CREATOR_ID}`));
+  assert.ok((hub as any).web_app.url.includes("tab=queue"));
+  const admin = flat.find((b) => "url" in b && (b as any).text?.includes("админке"));
+  assert.ok(admin);
+});
+
+test("Mini App creator detail falls back to list when HF detail missing", async () => {
+  const calls: string[] = [];
+  const app = new Hono();
+  const mockDeps: Partial<MiniAppDeps> = {
+    botToken: BOT_TOKEN,
+    ownerAllowlist: [String(OWNER_ID)],
+    assistantEnabled: true,
+    mailEnabled: false,
+    nowSec: () => NOW_SEC,
+    creatorDetailEnabled: true,
+    siteBaseUrl: "https://symbolicpleasures.com",
+    creators: async (_id, state) => {
+      calls.push(`list:${state}`);
+      return state === "pending" ? CREATORS : { state: "enabled", total: 0, items: [], actions_enabled: true };
+    },
+    creatorDetail: async () => {
+      calls.push("detail");
+      throw new OwnerApiError("not_found", 404);
+    },
+    digest: async () => ({
+      period: "daily",
+      paid: { count: 0, revenue: [] },
+      by_kind: [],
+      new_subscriptions: 0,
+      disputes_opened: 0,
+      open_disputes: 0,
+      failed_payments: 0,
+      dead_letter_jobs: 0,
+      stuck: { bookings: 0, customs: 0, physical: 0 },
+    }),
+    health: async () => ({
+      database_ok: true,
+      dispute_table_ready: true,
+      jobs_pending: 0,
+      jobs_failed_24h: 0,
+      oldest_pending_job_seconds: 0,
+      webhooks_stuck: 0,
+      failed_payments_15m: 0,
+      open_disputes: 0,
+      owner_push_enabled: true,
+      owner_push_configured: true,
+    }),
+    siteReady: async () => true,
+    intake: async () => ({ bookings: { paused: false }, customs: { paused: false } }),
+    stuck: async () => ({
+      thresholds: { booking_hours: 2, customs_hours: 48, physical_hours: 72 },
+      counts: { bookings: 0, customs: 0, physical: 0 },
+      items: [],
+    }),
+    supportSummary: async () => ({
+      generated_at: "",
+      threads_awaiting: 0,
+      threads: [],
+      stash_open: 0,
+      stash: [],
+      escalations_open: 0,
+      escalations: [],
+      voice_tickets_open: 0,
+      voice_tickets: [],
+    }),
+  };
+  mountMiniAppRoutes(app, mockDeps);
+
+  const html = await app.request("/owner-app");
+  assert.equal(html.status, 200);
+  const csp = html.headers.get("content-security-policy") || "";
+  assert.ok(csp.includes("img-src"));
+  assert.ok(csp.includes("https://symbolicpleasures.com"));
+  assert.ok((await html.text()).includes("Карточка"));
+
+  const validInit = signInitData({
+    auth_date: String(NOW_SEC),
+    user: JSON.stringify({ id: OWNER_ID, first_name: "Daniil" }),
+  });
+  const res = await app.request(`/webapp/api/creators/${CREATOR_ID}`, {
+    headers: { "X-Telegram-Init-Data": validInit },
+  });
+  assert.equal(res.status, 200);
+  const json = (await res.json()) as any;
+  assert.equal(json.ok, true);
+  assert.equal(json.creator.source, "list_fallback");
+  assert.equal(json.creator.detail_available, false);
+  assert.equal(json.creator.slug, "kira");
+  assert.deepEqual(calls, ["detail", "list:pending"]);
+});
+
+test("Mini App creator detail returns HF DTO when available", async () => {
+  const app = new Hono();
+  mountMiniAppRoutes(app, {
+    botToken: BOT_TOKEN,
+    ownerAllowlist: [String(OWNER_ID)],
+    assistantEnabled: true,
+    mailEnabled: false,
+    nowSec: () => NOW_SEC,
+    creatorDetailEnabled: true,
+    siteBaseUrl: "https://symbolicpleasures.com",
+    creators: async () => CREATORS,
+    creatorDetail: async () =>
+      normalizeCreatorCabinetDetail(
+        {
+          ...LIST_ITEM,
+          tagline: "hello",
+          has_avatar: true,
+          avatar_url: "https://symbolicpleasures.com/media/creator-cards/kira.jpeg",
+          webcam_booking_enabled: true,
+          webcam_booking_price_minor: 2500,
+          actions_enabled: true,
+        },
+        { source: "hf", actionsEnabled: true }
+      ),
+    digest: async () => ({
+      period: "daily",
+      paid: { count: 0, revenue: [] },
+      by_kind: [],
+      new_subscriptions: 0,
+      disputes_opened: 0,
+      open_disputes: 0,
+      failed_payments: 0,
+      dead_letter_jobs: 0,
+      stuck: { bookings: 0, customs: 0, physical: 0 },
+    }),
+    health: async () => ({
+      database_ok: true,
+      dispute_table_ready: true,
+      jobs_pending: 0,
+      jobs_failed_24h: 0,
+      oldest_pending_job_seconds: 0,
+      webhooks_stuck: 0,
+      failed_payments_15m: 0,
+      open_disputes: 0,
+      owner_push_enabled: true,
+      owner_push_configured: true,
+    }),
+    siteReady: async () => true,
+    intake: async () => ({ bookings: { paused: false }, customs: { paused: false } }),
+    stuck: async () => ({
+      thresholds: { booking_hours: 2, customs_hours: 48, physical_hours: 72 },
+      counts: { bookings: 0, customs: 0, physical: 0 },
+      items: [],
+    }),
+    supportSummary: async () => ({
+      generated_at: "",
+      threads_awaiting: 0,
+      threads: [],
+      stash_open: 0,
+      stash: [],
+      escalations_open: 0,
+      escalations: [],
+      voice_tickets_open: 0,
+      voice_tickets: [],
+    }),
+  });
+
+  const validInit = signInitData({
+    auth_date: String(NOW_SEC),
+    user: JSON.stringify({ id: OWNER_ID, first_name: "Daniil" }),
+  });
+  const res = await app.request(`/webapp/api/creators/${CREATOR_ID}`, {
+    headers: { "X-Telegram-Init-Data": validInit },
+  });
+  assert.equal(res.status, 200);
+  const json = (await res.json()) as any;
+  assert.equal(json.creator.source, "hf");
+  assert.equal(json.creator.detail_available, true);
+  assert.equal(json.creator.tagline, "hello");
+  assert.equal(json.creator.webcam_booking_price_minor, 2500);
+});
+
+test("creator media proxy allowlists SITE_BASE_URL images", async () => {
+  const app = new Hono();
+  let fetched = "";
+  mountMiniAppRoutes(app, {
+    botToken: BOT_TOKEN,
+    ownerAllowlist: [String(OWNER_ID)],
+    assistantEnabled: true,
+    mailEnabled: false,
+    nowSec: () => NOW_SEC,
+    creatorDetailEnabled: true,
+    siteBaseUrl: "https://symbolicpleasures.com",
+    creators: async () => CREATORS,
+    creatorDetail: async () =>
+      normalizeCreatorCabinetDetail(
+        {
+          ...LIST_ITEM,
+          avatar_url: "https://symbolicpleasures.com/media/creator-cards/kira.jpeg",
+          has_avatar: true,
+        },
+        { source: "hf", actionsEnabled: true }
+      ),
+    fetchMedia: async (url) => {
+      fetched = url;
+      return new Response(Uint8Array.from([1, 2, 3, 4]), {
+        status: 200,
+        headers: { "Content-Type": "image/jpeg" },
+      });
+    },
+    digest: async () => ({
+      period: "daily",
+      paid: { count: 0, revenue: [] },
+      by_kind: [],
+      new_subscriptions: 0,
+      disputes_opened: 0,
+      open_disputes: 0,
+      failed_payments: 0,
+      dead_letter_jobs: 0,
+      stuck: { bookings: 0, customs: 0, physical: 0 },
+    }),
+    health: async () => ({
+      database_ok: true,
+      dispute_table_ready: true,
+      jobs_pending: 0,
+      jobs_failed_24h: 0,
+      oldest_pending_job_seconds: 0,
+      webhooks_stuck: 0,
+      failed_payments_15m: 0,
+      open_disputes: 0,
+      owner_push_enabled: true,
+      owner_push_configured: true,
+    }),
+    siteReady: async () => true,
+    intake: async () => ({ bookings: { paused: false }, customs: { paused: false } }),
+    stuck: async () => ({
+      thresholds: { booking_hours: 2, customs_hours: 48, physical_hours: 72 },
+      counts: { bookings: 0, customs: 0, physical: 0 },
+      items: [],
+    }),
+    supportSummary: async () => ({
+      generated_at: "",
+      threads_awaiting: 0,
+      threads: [],
+      stash_open: 0,
+      stash: [],
+      escalations_open: 0,
+      escalations: [],
+      voice_tickets_open: 0,
+      voice_tickets: [],
+    }),
+  });
+
+  const validInit = signInitData({
+    auth_date: String(NOW_SEC),
+    user: JSON.stringify({ id: OWNER_ID, first_name: "Daniil" }),
+  });
+  const res = await app.request(`/webapp/api/creators/${CREATOR_ID}/media/avatar`, {
+    headers: { "X-Telegram-Init-Data": validInit },
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "image/jpeg");
+  assert.equal(fetched, "https://symbolicpleasures.com/media/creator-cards/kira.jpeg");
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  assert.deepEqual([...bytes], [1, 2, 3, 4]);
+});
