@@ -192,6 +192,64 @@ export function renderOwnerMiniAppHtml(): string {
       font-size: 13px;
     }
     svg.chart { width: 100%; height: auto; display: block; }
+    .field-label { font-size: 12px; color: var(--hint); font-weight: 600; }
+    .sheet-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.45);
+      z-index: 40;
+      display: none;
+    }
+    .sheet-backdrop.open { display: block; }
+    .sheet {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      max-height: 88vh;
+      background: var(--bg);
+      border-radius: 16px 16px 0 0;
+      z-index: 41;
+      display: none;
+      flex-direction: column;
+      border-top: 1px solid var(--border);
+    }
+    .sheet.open { display: flex; }
+    .sheet-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 12px 14px 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    .sheet-body {
+      overflow-y: auto;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      flex: 1;
+      -webkit-overflow-scrolling: touch;
+    }
+    .sheet-footer {
+      border-top: 1px solid var(--border);
+      padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+      display: flex;
+      gap: 8px;
+      justify-content: flex-end;
+      background: var(--bg);
+    }
+    select.field-input {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--bg2);
+      color: var(--text);
+      padding: 9px 11px;
+      font: 14px/1.35 inherit;
+      outline: none;
+    }
   </style>
 </head>
 <body>
@@ -206,6 +264,8 @@ export function renderOwnerMiniAppHtml(): string {
   <main id="app-main"></main>
 
   <div class="drawer" id="detail-drawer"></div>
+  <div class="sheet-backdrop" id="sheet-backdrop"></div>
+  <div class="sheet" id="edit-sheet" role="dialog" aria-modal="true"></div>
 
   <nav class="tabs" id="tab-bar">
     <button class="tab-btn active" data-tab="digest" type="button"><span>📊</span><span>Сводка</span></button>
@@ -271,12 +331,38 @@ export function renderOwnerMiniAppHtml(): string {
     hubCreatorId: deepCreator || "",
     hubSection: deepSection,
     hubDetail: null,
+    sheetOpen: false,
   };
 
   const mainEl = document.getElementById("app-main");
   const drawerEl = document.getElementById("detail-drawer");
+  const sheetBackdrop = document.getElementById("sheet-backdrop");
+  const editSheet = document.getElementById("edit-sheet");
   const hdrTitle = document.getElementById("hdr-title");
   const hdrSub = document.getElementById("hdr-sub");
+
+  const GENDER_LABELS = {
+    "": "Не указан",
+    woman: "Женщина",
+    man: "Мужчина",
+    nonbinary: "Небинарный",
+    prefer_not: "Не указывать",
+    other: "Другое",
+  };
+  const PROFILE_PATCH_KEYS = [
+    "model_name",
+    "tagline",
+    "profile_bio",
+    "bio",
+    "location",
+    "specs",
+    "model_gender",
+    "model_gender_custom",
+    "url_instagram",
+    "url_twitter",
+    "url_onlyfans",
+    "url_fansly",
+  ];
 
   function haptic(type, val) {
     try {
@@ -353,37 +439,79 @@ export function renderOwnerMiniAppHtml(): string {
     window.alert(message);
   }
 
+  function syncBackButton() {
+    if (!tg || !tg.BackButton) return;
+    try {
+      if (state.sheetOpen) {
+        tg.BackButton.show();
+        tg.BackButton.onClick(closeSheet);
+      } else if (drawerEl.classList.contains("open")) {
+        tg.BackButton.show();
+        tg.BackButton.onClick(closeDrawer);
+      } else {
+        tg.BackButton.hide();
+      }
+    } catch {}
+  }
+
+  function closeSheet() {
+    state.sheetOpen = false;
+    if (editSheet) {
+      editSheet.classList.remove("open");
+      editSheet.innerHTML = "";
+    }
+    if (sheetBackdrop) sheetBackdrop.classList.remove("open");
+    syncBackButton();
+  }
+
+  function openSheet(renderFn) {
+    if (!editSheet || !sheetBackdrop) return;
+    editSheet.innerHTML = "";
+    renderFn(editSheet);
+    sheetBackdrop.classList.add("open");
+    editSheet.classList.add("open");
+    state.sheetOpen = true;
+    sheetBackdrop.onclick = () => closeSheet();
+    syncBackButton();
+  }
+
   function closeDrawer() {
+    closeSheet();
     drawerEl.classList.remove("open");
     drawerEl.innerHTML = "";
     state.hubCreatorId = "";
     state.hubDetail = null;
-    if (tg && tg.BackButton) {
-      try { tg.BackButton.hide(); } catch {}
-    }
+    syncBackButton();
   }
 
   function openDrawer(renderFn) {
     drawerEl.innerHTML = "";
     renderFn(drawerEl);
     drawerEl.classList.add("open");
-    if (tg && tg.BackButton) {
-      try {
-        tg.BackButton.show();
-        tg.BackButton.onClick(closeDrawer);
-      } catch {}
-    }
+    syncBackButton();
   }
 
-  async function runAction(spec, confirmText) {
+  function clipDiff(v, n) {
+    const s = String(v ?? "");
+    if (s.length <= (n || 48)) return s;
+    return s.slice(0, n || 48) + "…";
+  }
+
+  function genderLabel(code) {
+    return GENDER_LABELS[code] || code || "Не указан";
+  }
+
+  async function runAction(spec, confirmText, opts) {
     haptic("impact", "medium");
     const step = await api("/webapp/api/actions/run", {
       method: "POST",
       body: { ...spec, confirm: false },
     });
     if (step.needs_confirm) {
-      const ok = await confirmDialog(confirmText || "Подтвердить действие?");
-      if (!ok) return null;
+      if (!(opts && opts.alreadyConfirmed)) {
+        const ok = await confirmDialog(confirmText || "Подтвердить действие?");
+        if (!ok) return null;
+      }
       const done = await api("/webapp/api/actions/run", {
         method: "POST",
         body: { ...spec, confirm: true },
@@ -1037,18 +1165,36 @@ export function renderOwnerMiniAppHtml(): string {
 
   function renderHubProfile(c) {
     if (!c.detail_available) return renderHubStub("Профиль");
-    const card = el("div", { class: "card" }, [
+    const flags = (state.boot && state.boot.flags) || {};
+    const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
+    const head = el("div", { class: "row" }, [
       el("strong", { text: "Профиль" }),
-      el("div", { class: "muted", text: "Скоро правка" }),
+      canEdit
+        ? el("button", {
+            class: "btn",
+            text: "Править",
+            onclick: () => openProfileEditSheet(c),
+          })
+        : el("span", { class: "muted", text: "Запись выключена" }),
     ]);
+    const card = el("div", { class: "card" }, [head]);
+    const genderText =
+      c.model_gender === "other" && c.model_gender_custom
+        ? genderLabel("other") + ": " + c.model_gender_custom
+        : genderLabel(c.model_gender || "");
     const rows = [
-      ["Ник", "@" + c.slug],
-      ["Имя", c.display_name || "—"],
+      ["@slug", "@" + c.slug],
+      ["Имя", c.model_name || c.display_name || "—"],
       ["Слоган", c.tagline || "—"],
       ["Bio профиля", c.profile_bio || "—"],
+      ["Пол", genderText || "—"],
       ["О себе", c.bio || "—"],
       ["Локация", c.location || "—"],
       ["Спеки", c.specs || "—"],
+      ["Instagram", c.url_instagram || "—"],
+      ["X / Twitter", c.url_twitter || "—"],
+      ["OnlyFans", c.url_onlyfans || "—"],
+      ["Fansly", c.url_fansly || "—"],
       ["Порядок", c.about_sort_order != null ? String(c.about_sort_order) : "—"],
     ];
     rows.forEach(([k, v]) => {
@@ -1057,7 +1203,210 @@ export function renderOwnerMiniAppHtml(): string {
         el("span", { text: v }),
       ]));
     });
+    card.appendChild(
+      el("div", {
+        class: "muted",
+        text: "Смена @slug, кошелька и медиа — в следующих фазах. Вкл/выкл карточки — через KYC/активацию или админку.",
+      })
+    );
     return card;
+  }
+
+  function openProfileEditSheet(c) {
+    const draft = {
+      model_name: c.model_name || "",
+      tagline: c.tagline || "",
+      profile_bio: c.profile_bio || "",
+      bio: c.bio || "",
+      location: c.location || "",
+      specs: c.specs || "",
+      model_gender: c.model_gender || "",
+      model_gender_custom: c.model_gender_custom || "",
+      url_instagram: c.url_instagram || "",
+      url_twitter: c.url_twitter || "",
+      url_onlyfans: c.url_onlyfans || "",
+      url_fansly: c.url_fansly || "",
+      about_sort_order: c.about_sort_order != null ? Number(c.about_sort_order) : 0,
+    };
+    const baseline = { ...draft };
+
+    openSheet((box) => {
+      box.appendChild(
+        el("div", { class: "sheet-head" }, [
+          el("strong", { text: "Профиль · @" + c.slug }),
+          el("button", { class: "btn secondary", text: "✕", onclick: closeSheet }),
+        ])
+      );
+      const body = el("div", { class: "sheet-body" });
+      const field = (label, key, opts) => {
+        body.appendChild(el("div", { class: "field-label", text: label }));
+        if (opts && opts.kind === "select") {
+          const sel = el("select", { class: "field-input" });
+          (opts.options || []).forEach((o) => {
+            const opt = document.createElement("option");
+            opt.value = o.value;
+            opt.textContent = o.label;
+            if (o.value === draft[key]) opt.selected = true;
+            sel.appendChild(opt);
+          });
+          sel.addEventListener("change", () => {
+            draft[key] = sel.value;
+            if (key === "model_gender") {
+              const wrap = body.querySelector("[data-gender-custom]");
+              if (wrap) wrap.style.display = draft.model_gender === "other" ? "" : "none";
+            }
+          });
+          body.appendChild(sel);
+          return;
+        }
+        const multiline = Boolean(opts && opts.multiline);
+        const node = multiline
+          ? el("textarea", { rows: String((opts && opts.rows) || 3) })
+          : el("input", { type: (opts && opts.type) || "text" });
+        if (opts && opts.maxLength) node.setAttribute("maxlength", String(opts.maxLength));
+        if (opts && opts.type === "number") {
+          node.setAttribute("min", "0");
+          node.setAttribute("max", "999");
+          node.setAttribute("step", "1");
+        }
+        node.value = String(draft[key] ?? (opts && opts.type === "number" ? 0 : ""));
+        node.addEventListener("input", (e) => {
+          draft[key] = e.target.value;
+        });
+        body.appendChild(node);
+      };
+
+      field("Имя", "model_name", { maxLength: 120 });
+      field("Слоган", "tagline", { multiline: true, rows: 2, maxLength: 200 });
+      field("Bio профиля", "profile_bio", { multiline: true, rows: 3, maxLength: 500 });
+      field("Пол", "model_gender", {
+        kind: "select",
+        options: [
+          { value: "", label: "Не указан" },
+          { value: "woman", label: "Женщина" },
+          { value: "man", label: "Мужчина" },
+          { value: "nonbinary", label: "Небинарный" },
+          { value: "prefer_not", label: "Не указывать" },
+          { value: "other", label: "Другое" },
+        ],
+      });
+      const customWrap = el("div", {
+        "data-gender-custom": "1",
+        style: draft.model_gender === "other" ? "" : "display:none",
+      });
+      customWrap.appendChild(el("div", { class: "field-label", text: "Свой вариант пола" }));
+      customWrap.appendChild(
+        el("input", {
+          type: "text",
+          maxlength: "80",
+          value: draft.model_gender_custom,
+          oninput: (e) => { draft.model_gender_custom = e.target.value; },
+        })
+      );
+      body.appendChild(customWrap);
+      field("О себе", "bio", { multiline: true, rows: 5, maxLength: 8000 });
+      field("Локация", "location", { maxLength: 100 });
+      field("Спеки", "specs", { multiline: true, rows: 4, maxLength: 4000 });
+      field("Instagram", "url_instagram", { maxLength: 240 });
+      field("X / Twitter", "url_twitter", { maxLength: 240 });
+      field("OnlyFans", "url_onlyfans", { maxLength: 240 });
+      field("Fansly", "url_fansly", { maxLength: 240 });
+      field("Порядок", "about_sort_order", { type: "number" });
+      body.appendChild(
+        el("div", { class: "muted", text: "@slug, кошелёк и медиа здесь не меняются (P4)." })
+      );
+      box.appendChild(body);
+
+      const footer = el("div", { class: "sheet-footer" }, [
+        el("button", { class: "btn secondary", text: "Отмена", onclick: closeSheet }),
+        el("button", {
+          class: "btn",
+          text: "Сохранить",
+          onclick: async () => {
+            const sortRaw = Number(draft.about_sort_order);
+            const sortOrder = Number.isFinite(sortRaw) ? Math.max(0, Math.min(999, Math.round(sortRaw))) : 0;
+            draft.about_sort_order = sortOrder;
+            if (draft.model_gender !== "other") draft.model_gender_custom = "";
+
+            const patch = {};
+            const diffs = [];
+            PROFILE_PATCH_KEYS.forEach((key) => {
+              const next = String(draft[key] ?? "").trim();
+              const prev = String(baseline[key] ?? "").trim();
+              if (next !== prev) {
+                patch[key] = next;
+                const label =
+                  key === "model_name" ? "Имя"
+                  : key === "tagline" ? "Слоган"
+                  : key === "profile_bio" ? "Bio профиля"
+                  : key === "bio" ? "О себе"
+                  : key === "location" ? "Локация"
+                  : key === "specs" ? "Спеки"
+                  : key === "model_gender" ? "Пол"
+                  : key === "model_gender_custom" ? "Пол (своё)"
+                  : key === "url_instagram" ? "Instagram"
+                  : key === "url_twitter" ? "X / Twitter"
+                  : key === "url_onlyfans" ? "OnlyFans"
+                  : key === "url_fansly" ? "Fansly"
+                  : key;
+                const show = key === "model_gender" ? genderLabel(next) : clipDiff(next || "—");
+                const was = key === "model_gender" ? genderLabel(prev) : clipDiff(prev || "—");
+                diffs.push(label + ': "' + was + '" → "' + show + '"');
+              }
+            });
+            const sortChanged = Number(baseline.about_sort_order) !== sortOrder;
+            if (sortChanged) {
+              diffs.push('Порядок: "' + baseline.about_sort_order + '" → "' + sortOrder + '"');
+            }
+            if (!diffs.length) {
+              notifyAlert("Нет изменений.");
+              return;
+            }
+            const confirmText =
+              "Подтвердить изменения @" + c.slug + "?\\n" + diffs.slice(0, 8).join("\\n") +
+              (diffs.length > 8 ? "\\n…" : "");
+            try {
+              const ok = await confirmDialog(confirmText);
+              if (!ok) return;
+              let expectedVersion = Number(c.version) || 0;
+              if (Object.keys(patch).length) {
+                const done = await runAction(
+                  {
+                    action: "creator.profile.patch",
+                    object_type: "creator_profile",
+                    object_id: c.id,
+                    payload: { ...patch, expected_version: expectedVersion },
+                  },
+                  confirmText,
+                  { alreadyConfirmed: true }
+                );
+                if (!done) return;
+                const nextVer = done && done.execute && done.execute.version;
+                expectedVersion = Number.isFinite(Number(nextVer)) ? Number(nextVer) : expectedVersion + 1;
+              }
+              if (sortChanged) {
+                const sortDone = await runAction(
+                  {
+                    action: "creator.profile.set_sort_order",
+                    object_type: "creator_profile",
+                    object_id: c.id,
+                    payload: { about_sort_order: sortOrder, expected_version: expectedVersion },
+                  },
+                  confirmText,
+                  { alreadyConfirmed: true }
+                );
+                if (!sortDone) return;
+              }
+              closeSheet();
+              await openCreatorHub(c.id, "profile");
+            } catch (e) {
+              notifyAlert(e.message || "Не удалось сохранить.");
+            }
+          },
+        }),
+      ]);
+      box.appendChild(footer);
+    });
   }
 
   function attachAuthedThumb(img, kind, creatorId, directUrl) {

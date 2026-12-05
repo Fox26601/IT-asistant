@@ -8,10 +8,12 @@ import { mountMiniAppRoutes, type MiniAppDeps } from "./miniAppRoutes.js";
 import {
   OwnerApiError,
   creatorDetailFromListItem,
+  flattenCreatorCabinetRaw,
   normalizeCreatorCabinetDetail,
   validateCreatorMediaUrl,
   type CreatorList,
   type CreatorListItem,
+  type IssueActionInput,
 } from "./ownerApi.js";
 
 const BOT_TOKEN = "123456:ABC-DEF";
@@ -101,6 +103,44 @@ test("normalizeCreatorCabinetDetail maps HF cabinet DTO", () => {
   assert.equal(d.webcam_booking_price_minor, 2500);
   assert.equal(d.earnings?.unpaid_minor, 12000);
   assert.equal(d.has_avatar, true);
+});
+
+test("normalizeCreatorCabinetDetail flattens nested HF profile/media blocks", () => {
+  const flat = flattenCreatorCabinetRaw({
+    id: CREATOR_ID,
+    slug: "kira",
+    profile: {
+      tagline: "nested tag",
+      model_name: "Kira M",
+      model_gender: "woman",
+      url_instagram: "https://instagram.com/kira",
+      about_sort_order: 7,
+    },
+    media: {
+      has_avatar: true,
+      avatar_url: "https://symbolicpleasures.com/media/creator-cards/kira.jpeg",
+    },
+    webcam: { enabled: true, base_price_minor: 2500, practices_active: 4 },
+    live: { room_slug: "kira-live", tip_menu_active: 6, admission_fiat_minor: 0 },
+    customs: { personal_active: 3, group_optin_active: 2 },
+    wallet: { address_masked: "0x…a1b2", ticker: "symp" },
+  });
+  assert.equal(flat.tagline, "nested tag");
+  assert.equal(flat.model_name, "Kira M");
+  assert.equal(flat.model_gender, "woman");
+  assert.equal(flat.url_instagram, "https://instagram.com/kira");
+  assert.equal(flat.about_sort_order, 7);
+  assert.equal(flat.has_avatar, true);
+  assert.equal(flat.webcam_booking_enabled, true);
+  assert.equal(flat.tip_menu_count, 6);
+  assert.equal(flat.group_optin, true);
+  assert.equal(flat.payout_network, "symp");
+
+  const d = normalizeCreatorCabinetDetail(flat, { source: "hf", actionsEnabled: true });
+  assert.equal(d.model_name, "Kira M");
+  assert.equal(d.url_instagram, "https://instagram.com/kira");
+  assert.equal(d.about_sort_order, 7);
+  assert.equal(d.actions_enabled, true);
 });
 
 test("validateCreatorMediaUrl allows only SITE_BASE_URL /media paths", () => {
@@ -384,4 +424,164 @@ test("creator media proxy allowlists SITE_BASE_URL images", async () => {
   assert.equal(fetched, "https://symbolicpleasures.com/media/creator-cards/kira.jpeg");
   const bytes = new Uint8Array(await res.arrayBuffer());
   assert.deepEqual([...bytes], [1, 2, 3, 4]);
+});
+
+function baseHubDeps(overrides: Partial<MiniAppDeps> = {}): Partial<MiniAppDeps> {
+  return {
+    botToken: BOT_TOKEN,
+    ownerAllowlist: [String(OWNER_ID)],
+    assistantEnabled: true,
+    mailEnabled: false,
+    nowSec: () => NOW_SEC,
+    creatorDetailEnabled: true,
+    siteBaseUrl: "https://symbolicpleasures.com",
+    creators: async () => CREATORS,
+    creatorDetail: async () =>
+      normalizeCreatorCabinetDetail(
+        {
+          ...LIST_ITEM,
+          tagline: "hello",
+          model_name: "Kira",
+          actions_enabled: true,
+        },
+        { source: "hf", actionsEnabled: true }
+      ),
+    digest: async () => ({
+      period: "daily",
+      paid: { count: 0, revenue: [] },
+      by_kind: [],
+      new_subscriptions: 0,
+      disputes_opened: 0,
+      open_disputes: 0,
+      failed_payments: 0,
+      dead_letter_jobs: 0,
+      stuck: { bookings: 0, customs: 0, physical: 0 },
+    }),
+    health: async () => ({
+      database_ok: true,
+      dispute_table_ready: true,
+      jobs_pending: 0,
+      jobs_failed_24h: 0,
+      oldest_pending_job_seconds: 0,
+      webhooks_stuck: 0,
+      failed_payments_15m: 0,
+      open_disputes: 0,
+      owner_push_enabled: true,
+      owner_push_configured: true,
+    }),
+    siteReady: async () => true,
+    intake: async () => ({ bookings: { paused: false }, customs: { paused: false } }),
+    stuck: async () => ({
+      thresholds: { booking_hours: 2, customs_hours: 48, physical_hours: 72 },
+      counts: { bookings: 0, customs: 0, physical: 0 },
+      items: [],
+    }),
+    supportSummary: async () => ({
+      generated_at: "",
+      threads_awaiting: 0,
+      threads: [],
+      stash_open: 0,
+      stash: [],
+      escalations_open: 0,
+      escalations: [],
+      voice_tickets_open: 0,
+      voice_tickets: [],
+    }),
+    ...overrides,
+  };
+}
+
+test("Mini App HTML ships S2/S2a profile edit sheet chrome", async () => {
+  const app = new Hono();
+  mountMiniAppRoutes(app, baseHubDeps());
+  const html = await (await app.request("/owner-app")).text();
+  assert.ok(html.includes("Править"));
+  assert.ok(html.includes("Сохранить"));
+  assert.ok(html.includes("creator.profile.patch"));
+  assert.ok(html.includes("creator.profile.set_sort_order"));
+  assert.ok(html.includes('id="edit-sheet"'));
+  assert.ok(html.includes("openProfileEditSheet"));
+  assert.ok(!html.includes("creator.profile.set_slug"));
+  assert.ok(!html.includes("creator.payout.set_wallet"));
+});
+
+test("Mini App allowlists profile.patch and set_sort_order via actions/run", async () => {
+  const issued: IssueActionInput[] = [];
+  const app = new Hono();
+  mountMiniAppRoutes(
+    app,
+    baseHubDeps({
+      issue: async (_id, input) => {
+        issued.push(input);
+        return { ok: true, token: "tok-profile", step: 1, requires_confirm: true, expires_at: "2026-12-05T12:00:00Z" };
+      },
+      step: async () => ({
+        ok: true,
+        executed: false,
+        needs_confirm: true,
+        confirm_token: "ctok-profile",
+        action: "creator.profile.patch",
+        object_type: "creator_profile",
+        object_id: CREATOR_ID,
+        preview: { summary: "tagline changed" },
+      }),
+      execute: async () => ({
+        ok: true,
+        executed: true,
+        action: "creator.profile.patch",
+        object_type: "creator_profile",
+        object_id: CREATOR_ID,
+        status: "enabled",
+        version: 4,
+      }),
+    })
+  );
+
+  const validInit = signInitData({
+    auth_date: String(NOW_SEC),
+    user: JSON.stringify({ id: OWNER_ID, first_name: "Daniil" }),
+  });
+
+  const preview = await app.request("/webapp/api/actions/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": validInit },
+    body: JSON.stringify({
+      action: "creator.profile.patch",
+      object_type: "creator_profile",
+      object_id: CREATOR_ID,
+      payload: { tagline: "new", expected_version: 3 },
+      confirm: false,
+    }),
+  });
+  assert.equal(preview.status, 200);
+  const previewJson = (await preview.json()) as any;
+  assert.equal(previewJson.needs_confirm, true);
+  assert.equal(issued[0]?.action, "creator.profile.patch");
+  assert.deepEqual(issued[0]?.payload, { tagline: "new", expected_version: 3 });
+
+  const sortPreview = await app.request("/webapp/api/actions/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": validInit },
+    body: JSON.stringify({
+      action: "creator.profile.set_sort_order",
+      object_type: "creator_profile",
+      object_id: CREATOR_ID,
+      payload: { about_sort_order: 9, expected_version: 3 },
+      confirm: false,
+    }),
+  });
+  assert.equal(sortPreview.status, 200);
+  assert.equal(issued[1]?.action, "creator.profile.set_sort_order");
+
+  const dangerous = await app.request("/webapp/api/actions/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": validInit },
+    body: JSON.stringify({
+      action: "creator.profile.set_slug",
+      object_type: "creator_profile",
+      object_id: CREATOR_ID,
+      confirm: false,
+    }),
+  });
+  assert.equal(dangerous.status, 400);
 });

@@ -768,6 +768,13 @@ export type CreatorCabinetDetail = {
   bio?: string;
   location?: string;
   specs?: string;
+  model_name?: string;
+  model_gender?: string;
+  model_gender_custom?: string;
+  url_instagram?: string;
+  url_twitter?: string;
+  url_onlyfans?: string;
+  url_fansly?: string;
   about_sort_order?: number;
   has_avatar?: boolean;
   has_banner?: boolean;
@@ -807,6 +814,77 @@ function asOptionalBool(v: unknown): boolean | undefined {
 function asOptionalNumber(v: unknown): number | undefined {
   const n = Number(v);
   return Number.isFinite(n) ? n : undefined;
+}
+
+function asRecord(v: unknown): Record<string, unknown> | undefined {
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+}
+
+/**
+ * HF GET detail nests profile/media/webcam/live/customs/wallet.
+ * Mini App + tests use a flat cabinet DTO; flatten nested blocks when present.
+ */
+export function flattenCreatorCabinetRaw(
+  raw: Record<string, unknown>
+): Record<string, unknown> {
+  const profile = asRecord(raw.profile) ?? {};
+  const media = asRecord(raw.media) ?? {};
+  const webcam = asRecord(raw.webcam) ?? {};
+  const live = asRecord(raw.live) ?? {};
+  const customs = asRecord(raw.customs) ?? {};
+  const wallet = asRecord(raw.wallet) ?? {};
+  const earningsNested = asRecord(raw.earnings);
+  const balances = Array.isArray(earningsNested?.balances) ? earningsNested!.balances : undefined;
+  let earningsFlat = earningsNested;
+  if (balances && balances.length && earningsNested && earningsNested.unpaid_minor == null) {
+    const first = asRecord(balances[0]);
+    if (first) {
+      earningsFlat = {
+        unpaid_minor: first.payable_minor ?? first.accrued_minor,
+        currency: first.currency,
+        recent_count: balances.length,
+      };
+    }
+  }
+  const groupOptInCount = asOptionalNumber(customs.group_optin_active);
+  return {
+    ...raw,
+    tagline: raw.tagline ?? profile.tagline,
+    bio: raw.bio ?? profile.bio,
+    profile_bio: raw.profile_bio ?? profile.profile_bio,
+    specs: raw.specs ?? profile.specs,
+    location: raw.location ?? profile.location,
+    model_name: raw.model_name ?? profile.model_name,
+    model_gender: raw.model_gender ?? profile.model_gender,
+    model_gender_custom: raw.model_gender_custom ?? profile.model_gender_custom,
+    url_instagram: raw.url_instagram ?? profile.url_instagram,
+    url_twitter: raw.url_twitter ?? profile.url_twitter,
+    url_onlyfans: raw.url_onlyfans ?? profile.url_onlyfans,
+    url_fansly: raw.url_fansly ?? profile.url_fansly,
+    about_sort_order: raw.about_sort_order ?? profile.about_sort_order,
+    has_avatar: raw.has_avatar ?? media.has_avatar,
+    has_banner: raw.has_banner ?? media.has_banner,
+    avatar_url: raw.avatar_url ?? media.avatar_url,
+    banner_url: raw.banner_url ?? media.banner_url,
+    webcam_booking_enabled: raw.webcam_booking_enabled ?? webcam.enabled,
+    webcam_booking_price_minor: raw.webcam_booking_price_minor ?? webcam.base_price_minor,
+    webcam_practices_count:
+      raw.webcam_practices_count ?? webcam.practices_active ?? webcam.practices_total,
+    personal_practices_count:
+      raw.personal_practices_count ?? webcam.personal_practices_active ?? webcam.personal_practices_total,
+    personal_customs_count:
+      raw.personal_customs_count ?? customs.personal_active ?? customs.personal_total,
+    group_optin:
+      raw.group_optin ??
+      (groupOptInCount !== undefined ? groupOptInCount > 0 : undefined),
+    live_room_slug: raw.live_room_slug ?? live.room_slug,
+    tip_menu_count: raw.tip_menu_count ?? live.tip_menu_active ?? live.tip_menu_total,
+    admission_fiat_minor: raw.admission_fiat_minor ?? live.admission_fiat_minor,
+    admission_token_minor: raw.admission_token_minor ?? live.admission_token_minor,
+    payout_wallet_masked: raw.payout_wallet_masked ?? wallet.address_masked,
+    payout_network: raw.payout_network ?? wallet.ticker,
+    ...(earningsFlat ? { earnings: earningsFlat } : {}),
+  };
 }
 
 function normalizeCreatorButtons(raw: unknown): ActionButton[] | undefined {
@@ -854,49 +932,57 @@ export function normalizeCreatorCabinetDetail(
   raw: Partial<CreatorCabinetDetail> & Record<string, unknown>,
   opts: { actionsEnabled?: boolean; source?: "hf" | "list_fallback" } = {}
 ): CreatorCabinetDetail {
+  const flat = flattenCreatorCabinetRaw(raw as Record<string, unknown>);
   const earningsRaw =
-    raw.earnings && typeof raw.earnings === "object" && !Array.isArray(raw.earnings)
-      ? (raw.earnings as Record<string, unknown>)
+    flat.earnings && typeof flat.earnings === "object" && !Array.isArray(flat.earnings)
+      ? (flat.earnings as Record<string, unknown>)
       : undefined;
   return {
-    id: String(raw.id ?? ""),
-    slug: String(raw.slug ?? ""),
-    display_name: String(raw.display_name ?? ""),
-    enabled: raw.enabled === true,
-    version: Number(raw.version) || 0,
-    kyc_verified: raw.kyc_verified === true,
-    kyc_verified_at: asOptionalString(raw.kyc_verified_at),
-    kyc_under_review: raw.kyc_under_review === true || Boolean(raw.kyc_under_review_at),
-    kyc_under_review_at: asOptionalString(raw.kyc_under_review_at),
-    kyc_rejected_at: asOptionalString(raw.kyc_rejected_at),
-    kyc_reminded_at: asOptionalString(raw.kyc_reminded_at),
-    owner: asOptionalString(raw.owner),
-    created_at: asOptionalString(raw.created_at) ?? "",
-    admin_path: asOptionalString(raw.admin_path),
-    buttons: normalizeCreatorButtons(raw.buttons),
-    approve_blocked: asOptionalString(raw.approve_blocked),
-    tagline: asOptionalString(raw.tagline),
-    profile_bio: asOptionalString(raw.profile_bio),
-    bio: asOptionalString(raw.bio),
-    location: asOptionalString(raw.location),
-    specs: asOptionalString(raw.specs),
-    about_sort_order: asOptionalNumber(raw.about_sort_order),
-    has_avatar: asOptionalBool(raw.has_avatar) ?? Boolean(raw.avatar_url),
-    has_banner: asOptionalBool(raw.has_banner) ?? Boolean(raw.banner_url),
-    avatar_url: asOptionalString(raw.avatar_url),
-    banner_url: asOptionalString(raw.banner_url),
-    webcam_booking_enabled: asOptionalBool(raw.webcam_booking_enabled),
-    webcam_booking_price_minor: asOptionalNumber(raw.webcam_booking_price_minor),
-    webcam_practices_count: asOptionalNumber(raw.webcam_practices_count),
-    personal_practices_count: asOptionalNumber(raw.personal_practices_count),
-    personal_customs_count: asOptionalNumber(raw.personal_customs_count),
-    group_optin: asOptionalBool(raw.group_optin),
-    live_room_slug: asOptionalString(raw.live_room_slug),
-    tip_menu_count: asOptionalNumber(raw.tip_menu_count),
-    admission_fiat_minor: asOptionalNumber(raw.admission_fiat_minor),
-    admission_token_minor: asOptionalNumber(raw.admission_token_minor),
-    payout_wallet_masked: asOptionalString(raw.payout_wallet_masked),
-    payout_network: asOptionalString(raw.payout_network),
+    id: String(flat.id ?? ""),
+    slug: String(flat.slug ?? ""),
+    display_name: String(flat.display_name ?? ""),
+    enabled: flat.enabled === true,
+    version: Number(flat.version) || 0,
+    kyc_verified: flat.kyc_verified === true,
+    kyc_verified_at: asOptionalString(flat.kyc_verified_at),
+    kyc_under_review: flat.kyc_under_review === true || Boolean(flat.kyc_under_review_at),
+    kyc_under_review_at: asOptionalString(flat.kyc_under_review_at),
+    kyc_rejected_at: asOptionalString(flat.kyc_rejected_at),
+    kyc_reminded_at: asOptionalString(flat.kyc_reminded_at),
+    owner: asOptionalString(flat.owner),
+    created_at: asOptionalString(flat.created_at) ?? "",
+    admin_path: asOptionalString(flat.admin_path),
+    buttons: normalizeCreatorButtons(flat.buttons),
+    approve_blocked: asOptionalString(flat.approve_blocked),
+    tagline: asOptionalString(flat.tagline),
+    profile_bio: asOptionalString(flat.profile_bio),
+    bio: asOptionalString(flat.bio),
+    location: asOptionalString(flat.location),
+    specs: asOptionalString(flat.specs),
+    model_name: asOptionalString(flat.model_name),
+    model_gender: asOptionalString(flat.model_gender),
+    model_gender_custom: asOptionalString(flat.model_gender_custom),
+    url_instagram: asOptionalString(flat.url_instagram),
+    url_twitter: asOptionalString(flat.url_twitter),
+    url_onlyfans: asOptionalString(flat.url_onlyfans),
+    url_fansly: asOptionalString(flat.url_fansly),
+    about_sort_order: asOptionalNumber(flat.about_sort_order),
+    has_avatar: asOptionalBool(flat.has_avatar) ?? Boolean(flat.avatar_url),
+    has_banner: asOptionalBool(flat.has_banner) ?? Boolean(flat.banner_url),
+    avatar_url: asOptionalString(flat.avatar_url),
+    banner_url: asOptionalString(flat.banner_url),
+    webcam_booking_enabled: asOptionalBool(flat.webcam_booking_enabled),
+    webcam_booking_price_minor: asOptionalNumber(flat.webcam_booking_price_minor),
+    webcam_practices_count: asOptionalNumber(flat.webcam_practices_count),
+    personal_practices_count: asOptionalNumber(flat.personal_practices_count),
+    personal_customs_count: asOptionalNumber(flat.personal_customs_count),
+    group_optin: asOptionalBool(flat.group_optin),
+    live_room_slug: asOptionalString(flat.live_room_slug),
+    tip_menu_count: asOptionalNumber(flat.tip_menu_count),
+    admission_fiat_minor: asOptionalNumber(flat.admission_fiat_minor),
+    admission_token_minor: asOptionalNumber(flat.admission_token_minor),
+    payout_wallet_masked: asOptionalString(flat.payout_wallet_masked),
+    payout_network: asOptionalString(flat.payout_network),
     earnings: earningsRaw
       ? {
           unpaid_minor: asOptionalNumber(earningsRaw.unpaid_minor),
@@ -906,7 +992,7 @@ export function normalizeCreatorCabinetDetail(
       : undefined,
     detail_available: opts.source === "list_fallback" ? false : true,
     source: opts.source ?? "hf",
-    actions_enabled: opts.actionsEnabled === true || raw.actions_enabled === true,
+    actions_enabled: opts.actionsEnabled === true || flat.actions_enabled === true,
   };
 }
 
@@ -1045,7 +1131,7 @@ export function ownerApiErrorText(err: unknown): string {
     case "already_submitted":
       return "Доказательства уже отправлены в PayPal — остановить авто-оспаривание нельзя.";
     case "state_conflict":
-      return "Состояние объекта уже изменилось. Обнови список (/pending, /moderation, /creators).";
+      return "Конфликт версии — данные изменились. Обнови карточку и повтори.";
     case "invalid_transition":
       return "Это действие недоступно для текущего статуса.";
     case "kyc_required":

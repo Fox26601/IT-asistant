@@ -57,6 +57,8 @@ const ALLOWED_MINIAPP_ACTIONS: ReadonlySet<string> = new Set([
   "creator.kyc_remind",
   "creator.kyc_review",
   "creator.reject",
+  "creator.profile.patch",
+  "creator.profile.set_sort_order",
   "dispute.stop_auto",
   "support.reply_chat",
 ]);
