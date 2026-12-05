@@ -112,6 +112,49 @@ export function renderOwnerMiniAppHtml(): string {
       height: 72px;
       border-radius: 10px;
     }
+    .media-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .media-slot {
+      position: relative;
+      aspect-ratio: 3 / 4;
+      border-radius: 12px;
+      border: 1px dashed var(--border);
+      background: var(--bg);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .media-slot.filled { border-style: solid; }
+    .media-slot img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .media-slot .slot-x {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      border: 0;
+      border-radius: 8px;
+      background: rgba(0,0,0,0.55);
+      color: #fff;
+      font: 700 12px/1 inherit;
+      padding: 4px 6px;
+      cursor: pointer;
+    }
+    .media-slot.add {
+      cursor: pointer;
+      color: var(--hint);
+      font-weight: 700;
+      font-size: 12px;
+      flex-direction: column;
+      gap: 4px;
+    }
     input[type="text"], input[type="search"], textarea {
       width: 100%;
       border: 1px solid var(--border);
@@ -457,14 +500,14 @@ export function renderOwnerMiniAppHtml(): string {
     });
   }
 
-  /** C2 typed gate: type expected token (e.g. @slug) before confirm. */
-  function typedConfirmDialog(message, expectedToken) {
+  /** C2 typed gate: type expected token (e.g. @slug / last-4) before confirm. */
+  function typedConfirmDialog(message, expectedToken, titleText) {
     const expected = String(expectedToken || "").trim();
     return new Promise((resolve) => {
       openSheet((box) => {
         box.appendChild(
           el("div", { class: "sheet-head" }, [
-            el("strong", { text: "Подтверждение" }),
+            el("strong", { text: titleText || "Подтверждение" }),
             el("button", {
               class: "btn secondary",
               text: "✕",
@@ -1410,6 +1453,7 @@ export function renderOwnerMiniAppHtml(): string {
     if (!c.detail_available) return renderHubStub("Профиль");
     const flags = (state.boot && state.boot.flags) || {};
     const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
+    const cardOn = c.about_card_enabled !== false;
     const head = el("div", { class: "row" }, [
       el("strong", { text: "Профиль" }),
       canEdit
@@ -1427,6 +1471,7 @@ export function renderOwnerMiniAppHtml(): string {
         : genderLabel(c.model_gender || "");
     const rows = [
       ["@slug", "@" + c.slug],
+      ["Карточка", cardOn ? "Вкл (публичная)" : "Выкл (скрыта)"],
       ["Имя", c.model_name || c.display_name || "—"],
       ["Слоган", c.tagline || "—"],
       ["Bio профиля", c.profile_bio || "—"],
@@ -1446,13 +1491,114 @@ export function renderOwnerMiniAppHtml(): string {
         el("span", { text: v }),
       ]));
     });
-    card.appendChild(
-      el("div", {
-        class: "muted",
-        text: "Смена @slug, кошелька и медиа — в следующих фазах. Вкл/выкл карточки — через KYC/активацию или админку.",
-      })
-    );
+    if (canEdit) {
+      const actions = el("div", { class: "row", style: "flex-wrap:wrap;gap:6px;margin-top:4px" });
+      actions.appendChild(
+        el("button", {
+          class: "btn secondary",
+          text: "Изменить ник",
+          onclick: () => openSlugChangeSheet(c),
+        })
+      );
+      actions.appendChild(
+        el("button", {
+          class: "btn " + (cardOn ? "danger" : "success"),
+          text: cardOn ? "Выкл. карточку" : "Вкл. карточку",
+          onclick: () => toggleAboutCardEnabled(c, !cardOn),
+        })
+      );
+      card.appendChild(actions);
+    }
     return card;
+  }
+
+  function openSlugChangeSheet(c) {
+    const draft = { slug: "" };
+    openSheet((box) => {
+      box.appendChild(
+        el("div", { class: "sheet-head" }, [
+          el("strong", { text: "Смена @slug · @" + c.slug }),
+          el("button", { class: "btn secondary", text: "✕", onclick: closeSheet }),
+        ])
+      );
+      const body = el("div", { class: "sheet-body" });
+      body.appendChild(el("div", { class: "field-label", text: "Новый ник" }));
+      const input = el("input", {
+        type: "text",
+        maxlength: "40",
+        placeholder: "без @",
+        oninput: (e) => { draft.slug = e.target.value; },
+      });
+      body.appendChild(input);
+      body.appendChild(
+        el("div", {
+          class: "muted",
+          text: "Старые ссылки /about/@" + c.slug + " сломаются.",
+        })
+      );
+      box.appendChild(body);
+      box.appendChild(
+        el("div", { class: "sheet-footer" }, [
+          el("button", { class: "btn secondary", text: "Отмена", onclick: closeSheet }),
+          el("button", {
+            class: "btn danger",
+            text: "Изменить ник",
+            onclick: async () => {
+              const next = String(draft.slug || "").trim().replace(/^@/, "").toLowerCase();
+              if (!/^[a-z0-9_]{3,32}$/.test(next)) {
+                notifyAlert("Ник: 3–32 символа, латиница/цифры/_.");
+                return;
+              }
+              if (next === String(c.slug || "").toLowerCase()) {
+                notifyAlert("Ник не изменился.");
+                return;
+              }
+              try {
+                const ok = await typedConfirmDialog(
+                  "Старые ссылки /about/@" + c.slug + " сломаются.\\nНовый ник: @" + next,
+                  next,
+                  "Смена @slug"
+                );
+                if (!ok) return;
+                await runCreatorAction(
+                  c,
+                  "creator.profile.set_slug",
+                  { slug: next },
+                  "Изменить ник на @" + next + "?",
+                  "profile"
+                );
+              } catch (e) {
+                notifyAlert(e.message || "Не удалось сменить ник.");
+              }
+            },
+          }),
+        ])
+      );
+    });
+  }
+
+  async function toggleAboutCardEnabled(c, enabled) {
+    const flags = (state.boot && state.boot.flags) || {};
+    if (!(flags.assistant_enabled && c.actions_enabled)) {
+      notifyAlert("Запись выключена.");
+      return;
+    }
+    try {
+      const msg = enabled
+        ? "Публичная карточка @" + c.slug + " будет включена."
+        : "Публичная карточка @" + c.slug + " будет скрыта.";
+      const ok = await typedConfirmDialog(msg, "@" + c.slug, enabled ? "Вкл. карточку" : "Выкл. карточку");
+      if (!ok) return;
+      await runCreatorAction(
+        c,
+        "creator.card.set_enabled",
+        { enabled: Boolean(enabled) },
+        msg,
+        "profile"
+      );
+    } catch (e) {
+      notifyAlert(e.message || "Не удалось изменить карточку.");
+    }
   }
 
   function openProfileEditSheet(c) {
@@ -1556,7 +1702,7 @@ export function renderOwnerMiniAppHtml(): string {
       field("Fansly", "url_fansly", { maxLength: 240 });
       field("Порядок", "about_sort_order", { type: "number" });
       body.appendChild(
-        el("div", { class: "muted", text: "@slug, кошелёк и медиа здесь не меняются (P4)." })
+        el("div", { class: "muted", text: "@slug меняется отдельной кнопкой «Изменить ник»." })
       );
       box.appendChild(body);
 
@@ -1652,13 +1798,14 @@ export function renderOwnerMiniAppHtml(): string {
     });
   }
 
-  function attachAuthedThumb(img, kind, creatorId, directUrl) {
+  function attachAuthedThumb(img, kind, creatorId, directUrl, poolIndex) {
     if (directUrl && /^https?:\/\//i.test(directUrl)) {
       img.src = directUrl;
       return;
     }
     img.alt = kind;
-    fetch("/webapp/api/creators/" + encodeURIComponent(creatorId) + "/media/" + kind, {
+    const q = kind === "pool" && poolIndex != null ? "?i=" + encodeURIComponent(String(poolIndex)) : "";
+    fetch("/webapp/api/creators/" + encodeURIComponent(creatorId) + "/media/" + kind + q, {
       headers: { "X-Telegram-Init-Data": initData },
     })
       .then((res) => (res.ok ? res.blob() : Promise.reject()))
@@ -1666,29 +1813,409 @@ export function renderOwnerMiniAppHtml(): string {
       .catch(() => { img.replaceWith(el("div", { class: "muted", text: "Превью недоступно" })); });
   }
 
+  function adminDeepLink(c) {
+    if (!c.admin_path) return "";
+    const base = (state.boot && state.boot.site_base) || "";
+    return c.admin_path.startsWith("http")
+      ? c.admin_path
+      : (base ? base.replace(/\/+$/, "") + c.admin_path : c.admin_path);
+  }
+
+  async function startMediaHandoff(c, kind) {
+    const flags = (state.boot && state.boot.flags) || {};
+    if (!(flags.assistant_enabled && c.actions_enabled)) {
+      notifyAlert("Запись выключена.");
+      return;
+    }
+    try {
+      const res = await api("/webapp/api/creators/" + encodeURIComponent(c.id) + "/media/handoff", {
+        method: "POST",
+        body: {
+          kind: kind,
+          expected_version: Number(c.version) || 0,
+        },
+      });
+      notifyAlert((res && res.message) || "Пришли фото в чат с ботом.");
+      try { if (tg && tg.close) tg.close(); } catch {}
+    } catch (e) {
+      notifyAlert(e.message || "Не удалось начать загрузку.");
+    }
+  }
+
+  async function removeCardPoolKey(c, key) {
+    const flags = (state.boot && state.boot.flags) || {};
+    if (!(flags.assistant_enabled && c.actions_enabled)) {
+      notifyAlert("Запись выключена.");
+      return;
+    }
+    try {
+      const ok = await typedConfirmDialog(
+        "Удалить фото из пула @" + c.slug + "?\\nСтарое изображение перестанет отдаваться по старому ключу.",
+        "@" + c.slug,
+        "Удалить фото"
+      );
+      if (!ok) return;
+      const nextKeys = (c.card_images || []).map((x) => x.key).filter((k) => k && k !== key);
+      await runCreatorAction(
+        c,
+        "creator.media.set_card_pool",
+        { keys: nextKeys, remove_key: key },
+        "Удалить фото?",
+        "media"
+      );
+    } catch (e) {
+      notifyAlert(e.message || "Не удалось удалить фото.");
+    }
+  }
+
+  async function clearBanner(c) {
+    const flags = (state.boot && state.boot.flags) || {};
+    if (!(flags.assistant_enabled && c.actions_enabled)) {
+      notifyAlert("Запись выключена.");
+      return;
+    }
+    try {
+      const ok = await typedConfirmDialog(
+        "Убрать баннер @" + c.slug + "?\\nСтарое изображение перестанет отдаваться по старому ключу.",
+        "@" + c.slug,
+        "Убрать баннер"
+      );
+      if (!ok) return;
+      await runCreatorAction(
+        c,
+        "creator.media.clear_banner",
+        {},
+        "Убрать баннер?",
+        "media"
+      );
+    } catch (e) {
+      notifyAlert(e.message || "Не удалось убрать баннер.");
+    }
+  }
+
   function renderHubMedia(c) {
     if (!c.detail_available) return renderHubStub("Медиа");
-    const card = el("div", { class: "card" }, [
-      el("strong", { text: "Медиа" }),
-      el("div", { class: "muted", text: "Скоро правка · превью read-only" }),
+    const flags = (state.boot && state.boot.flags) || {};
+    const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
+    const pool = Array.isArray(c.card_images) ? c.card_images.slice(0, 5) : [];
+    const wrap = el("div", { style: "display:flex;flex-direction:column;gap:12px" });
+
+    const poolCard = el("div", { class: "card" }, [
+      el("div", { class: "row" }, [
+        el("strong", { text: "Фото карточки" }),
+        el("span", { class: "muted", text: pool.length + "/5" }),
+      ]),
+      el("div", {
+        class: "muted",
+        text: "Обложка случайная при каждом показе — без фиксированного primary.",
+      }),
     ]);
-    if (c.has_avatar || c.avatar_url) {
-      card.appendChild(el("div", { class: "muted", text: "Аватар" }));
-      const img = el("img", { class: "thumb", alt: "avatar" });
-      card.appendChild(img);
-      attachAuthedThumb(img, "avatar", c.id, c.avatar_url);
-    } else {
-      card.appendChild(el("div", { class: "muted", text: "Аватар: нет" }));
+    const grid = el("div", { class: "media-grid" });
+    pool.forEach((item, idx) => {
+      const slot = el("div", { class: "media-slot filled" });
+      const img = el("img", { alt: "photo " + (idx + 1) });
+      slot.appendChild(img);
+      attachAuthedThumb(img, "pool", c.id, item.url, idx);
+      if (canEdit) {
+        slot.appendChild(
+          el("button", {
+            class: "slot-x",
+            text: "×",
+            onclick: (e) => {
+              e.stopPropagation();
+              removeCardPoolKey(c, item.key);
+            },
+          })
+        );
+      }
+      grid.appendChild(slot);
+    });
+    if (canEdit && pool.length < 5) {
+      grid.appendChild(
+        el("button", {
+          class: "media-slot add",
+          text: "+ Добавить",
+          onclick: () => startMediaHandoff(c, "card_pool"),
+        })
+      );
     }
+    poolCard.appendChild(grid);
+    if (!pool.length && (c.has_avatar || c.avatar_url)) {
+      poolCard.appendChild(el("div", { class: "muted", text: "Legacy аватар (до пула):" }));
+      const img = el("img", { class: "thumb", alt: "avatar" });
+      poolCard.appendChild(img);
+      attachAuthedThumb(img, "avatar", c.id, c.avatar_url);
+    }
+    wrap.appendChild(poolCard);
+
+    const bannerCard = el("div", { class: "card" }, [el("strong", { text: "Баннер" })]);
     if (c.has_banner || c.banner_url) {
-      card.appendChild(el("div", { class: "muted", text: "Баннер" }));
       const img = el("img", { class: "thumb banner", alt: "banner" });
-      card.appendChild(img);
+      bannerCard.appendChild(img);
       attachAuthedThumb(img, "banner", c.id, c.banner_url);
     } else {
-      card.appendChild(el("div", { class: "muted", text: "Баннер: нет" }));
+      bannerCard.appendChild(el("div", { class: "muted", text: "Баннер: нет" }));
     }
-    return card;
+    if (canEdit) {
+      const row = el("div", { class: "row", style: "flex-wrap:wrap;gap:6px;margin-top:6px" });
+      row.appendChild(
+        el("button", {
+          class: "btn",
+          text: c.has_banner || c.banner_url ? "Заменить баннер" : "Добавить баннер",
+          onclick: () => startMediaHandoff(c, "banner"),
+        })
+      );
+      if (c.has_banner || c.banner_url) {
+        row.appendChild(
+          el("button", {
+            class: "btn danger",
+            text: "Убрать баннер",
+            onclick: () => clearBanner(c),
+          })
+        );
+      }
+      bannerCard.appendChild(row);
+    }
+    wrap.appendChild(bannerCard);
+
+    const adminUrl = adminDeepLink(c);
+    const catalog = el("div", { class: "card" }, [
+      el("strong", { text: "Каталог" }),
+      el("div", { class: "muted", text: "Выбор из каталога — только в админке." }),
+    ]);
+    if (adminUrl) {
+      catalog.appendChild(
+        el("button", {
+          class: "btn secondary",
+          text: "Из каталога (в админке)",
+          onclick: () => {
+            try { if (tg && tg.openLink) tg.openLink(adminUrl); else window.open(adminUrl, "_blank"); } catch {}
+          },
+        })
+      );
+    }
+    wrap.appendChild(catalog);
+    return wrap;
+  }
+
+  function renderHubWallet(c) {
+    if (!c.detail_available) return renderHubStub("Кошелёк");
+    const flags = (state.boot && state.boot.flags) || {};
+    const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
+    const wrap = el("div", { style: "display:flex;flex-direction:column;gap:12px" });
+    const unpaid =
+      c.earnings && c.earnings.unpaid_minor != null
+        ? fmtUsdFromMinor(c.earnings.unpaid_minor) +
+          (c.earnings.currency ? " " + c.earnings.currency : "")
+        : null;
+    wrap.appendChild(
+      el("div", { class: "card" }, [
+        el("strong", { text: "Кошелёк payout" }),
+        el("div", { class: "row" }, [
+          el("span", { class: "muted", text: "Тикер" }),
+          el("span", { text: c.payout_network || "—" }),
+        ]),
+        el("div", { class: "row" }, [
+          el("span", { class: "muted", text: "Адрес" }),
+          el("span", { class: "mono", text: c.payout_wallet_masked || "не задан" }),
+        ]),
+        el("div", {
+          class: "muted",
+          text:
+            (c.payout_has_extra_id ? "Memo/extra задан · " : "") +
+            (unpaid ? "К выплате ≈ " + unpaid : "Маскированный адрес; полный — только при смене."),
+        }),
+      ])
+    );
+    const actions = el("div", { class: "card" });
+    if (canEdit) {
+      actions.appendChild(
+        el("button", {
+          class: "btn danger",
+          text: "Изменить кошелёк",
+          onclick: () => openWalletEditSheet(c),
+        })
+      );
+    } else {
+      actions.appendChild(el("span", { class: "muted", text: "Запись выключена" }));
+    }
+    wrap.appendChild(actions);
+    return wrap;
+  }
+
+  function openWalletEditSheet(c) {
+    const draft = {
+      address: "",
+      ticker: c.payout_network === "usdttrc20" ? "usdttrc20" : "symp",
+      extra_id: "",
+    };
+    openSheet((box) => {
+      box.appendChild(
+        el("div", { class: "sheet-head" }, [
+          el("strong", { text: "Кошелёк · @" + c.slug }),
+          el("button", { class: "btn secondary", text: "✕", onclick: closeSheet }),
+        ])
+      );
+      const body = el("div", { class: "sheet-body" });
+      body.appendChild(el("div", { class: "field-label", text: "Адрес" }));
+      body.appendChild(
+        el("input", {
+          type: "text",
+          autocomplete: "off",
+          placeholder: "0x… или TRC20",
+          oninput: (e) => { draft.address = e.target.value; },
+        })
+      );
+      body.appendChild(el("div", { class: "field-label", text: "Тикер" }));
+      const sel = el("select");
+      [
+        { value: "symp", label: "symp" },
+        { value: "usdttrc20", label: "usdttrc20" },
+      ].forEach((o) => {
+        const opt = document.createElement("option");
+        opt.value = o.value;
+        opt.textContent = o.label;
+        if (o.value === draft.ticker) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      sel.addEventListener("change", () => { draft.ticker = sel.value; });
+      body.appendChild(sel);
+      body.appendChild(el("div", { class: "field-label", text: "Memo / extra (опц.)" }));
+      body.appendChild(
+        el("input", {
+          type: "text",
+          oninput: (e) => { draft.extra_id = e.target.value; },
+        })
+      );
+      body.appendChild(
+        el("div", {
+          class: "muted",
+          text: "Выплаты уйдут на новый адрес. Ошибка = потеря средств.",
+        })
+      );
+      box.appendChild(body);
+      box.appendChild(
+        el("div", { class: "sheet-footer" }, [
+          el("button", { class: "btn secondary", text: "Отмена", onclick: closeSheet }),
+          el("button", {
+            class: "btn danger",
+            text: "Сохранить кошелёк",
+            onclick: async () => {
+              const address = String(draft.address || "").trim();
+              if (address.length < 8) {
+                notifyAlert("Укажи адрес кошелька.");
+                return;
+              }
+              const last4 = address.slice(-4);
+              try {
+                const ok = await typedConfirmDialog(
+                  "⚠ Смена payout-кошелька\\nНовый: …" + last4 + " · " + draft.ticker +
+                    "\\nВыплаты уйдут на новый адрес. Ошибка = потеря средств.",
+                  last4,
+                  "Смена payout-кошелька"
+                );
+                if (!ok) return;
+                const payload = {
+                  address: address,
+                  ticker: draft.ticker,
+                };
+                if (String(draft.extra_id || "").trim()) {
+                  payload.extra_id = String(draft.extra_id).trim();
+                }
+                await runCreatorAction(
+                  c,
+                  "creator.payout.set_wallet",
+                  payload,
+                  "Сохранить кошелёк?",
+                  "wallet"
+                );
+              } catch (e) {
+                notifyAlert(e.message || "Не удалось сохранить кошелёк.");
+              }
+            },
+          }),
+        ])
+      );
+    });
+  }
+
+  function openAdmissionSheet(c) {
+    const draft = {
+      fiat_usd: usdFromMinor(c.admission_fiat_minor || 0) || "0",
+      token_usd: usdFromMinor(c.admission_token_minor || 0) || "0",
+    };
+    openSheet((box) => {
+      box.appendChild(
+        el("div", { class: "sheet-head" }, [
+          el("strong", { text: "Вход · @" + c.slug }),
+          el("button", { class: "btn secondary", text: "✕", onclick: closeSheet }),
+        ])
+      );
+      const body = el("div", { class: "sheet-body" });
+      if (c.live_room_slug) {
+        body.appendChild(el("div", { class: "muted", text: "Комната: " + c.live_room_slug + " (read-only)" }));
+      }
+      body.appendChild(el("div", { class: "field-label", text: "Билет USD" }));
+      body.appendChild(
+        el("input", {
+          type: "number",
+          min: "0",
+          max: "5000",
+          step: "0.01",
+          value: draft.fiat_usd,
+          oninput: (e) => { draft.fiat_usd = e.target.value; },
+        })
+      );
+      body.appendChild(el("div", { class: "field-label", text: "Билет токены ($ экв.)" }));
+      body.appendChild(
+        el("input", {
+          type: "number",
+          min: "0",
+          max: "5000",
+          step: "0.01",
+          value: draft.token_usd,
+          oninput: (e) => { draft.token_usd = e.target.value; },
+        })
+      );
+      box.appendChild(body);
+      box.appendChild(
+        el("div", { class: "sheet-footer" }, [
+          el("button", { class: "btn secondary", text: "Отмена", onclick: closeSheet }),
+          el("button", {
+            class: "btn",
+            text: "Сохранить вход",
+            onclick: async () => {
+              const fiat = minorFromUsd(draft.fiat_usd);
+              const token = minorFromUsd(draft.token_usd);
+              if (fiat == null || token == null || fiat < 0 || token < 0) {
+                notifyAlert("Укажи корректные суммы (≥ 0).");
+                return;
+              }
+              const confirmText =
+                "Сохранить вход @" + c.slug + "?\\nUSD " + fmtUsdFromMinor(c.admission_fiat_minor) +
+                " → $" + (fiat / 100).toFixed(2) +
+                " · токены $" + (token / 100).toFixed(2);
+              try {
+                const ok = await confirmDialog(confirmText);
+                if (!ok) return;
+                await runCreatorAction(
+                  c,
+                  "creator.live.save_admission",
+                  {
+                    admission_fiat_minor: fiat,
+                    admission_token_minor: token,
+                  },
+                  confirmText,
+                  "live"
+                );
+              } catch (e) {
+                notifyAlert(e.message || "Не удалось сохранить вход.");
+              }
+            },
+          }),
+        ])
+      );
+    });
   }
 
   async function toggleWebcamEnabled(c, enabled) {
@@ -3090,6 +3617,8 @@ export function renderOwnerMiniAppHtml(): string {
         el("div", { class: "muted", text: "Go-live / coauthors / mods — только в админке." }),
       ])
     );
+    const flags = (state.boot && state.boot.flags) || {};
+    const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
     const actions = el("div", { class: "card" }, [
       el("div", { class: "row", style: "flex-wrap:wrap;gap:6px" }, [
         el("button", {
@@ -3100,7 +3629,13 @@ export function renderOwnerMiniAppHtml(): string {
             paintCreatorHub(c);
           },
         }),
-        el("span", { class: "muted", text: "Вход (admission) — P4" }),
+        canEdit
+          ? el("button", {
+              class: "btn secondary",
+              text: "Вход (admission)",
+              onclick: () => openAdmissionSheet(c),
+            })
+          : el("span", { class: "muted", text: "Вход — запись выкл." }),
       ]),
     ]);
     wrap.appendChild(actions);
@@ -3114,7 +3649,7 @@ export function renderOwnerMiniAppHtml(): string {
       case "booking": return renderHubBooking(c);
       case "customs": return renderHubCustoms(c);
       case "live": return renderHubLive(c);
-      case "wallet": return renderHubStub("Кошелёк");
+      case "wallet": return renderHubWallet(c);
       case "earnings": return renderHubStub("Доход");
       default: return renderHubOverview(c);
     }

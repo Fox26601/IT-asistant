@@ -770,6 +770,11 @@ export type CreatorTipMenuItem = {
 /** Personal customs template (photo / video). */
 export type CustomsTemplateKind = "photo" | "video";
 
+export type CreatorCardImage = {
+  key: string;
+  url?: string;
+};
+
 export type CreatorCustomsTemplate = {
   id?: string;
   kind: CustomsTemplateKind;
@@ -839,10 +844,14 @@ export type CreatorCabinetDetail = {
   url_onlyfans?: string;
   url_fansly?: string;
   about_sort_order?: number;
+  /** Public about-card visibility (distinct from KYC approve/disable). */
+  about_card_enabled?: boolean;
   has_avatar?: boolean;
   has_banner?: boolean;
   avatar_url?: string;
   banner_url?: string;
+  /** Card photo pool (≤5); cover is random on public render. */
+  card_images?: CreatorCardImage[];
   webcam_booking_enabled?: boolean;
   webcam_booking_price_minor?: number;
   webcam_practices_count?: number;
@@ -867,6 +876,7 @@ export type CreatorCabinetDetail = {
   admission_token_minor?: number;
   payout_wallet_masked?: string;
   payout_network?: string;
+  payout_has_extra_id?: boolean;
   earnings?: {
     unpaid_minor?: number;
     currency?: string;
@@ -925,6 +935,37 @@ export function normalizeBookingPractices(raw: unknown): CreatorBookingPractice[
         o.offerOnRequestOnly === true ||
         o.offer_on_request_only === true,
       buyer_audience: normalizeAudience(o.buyer_audience ?? o.buyerAudience),
+    });
+  }
+  return out;
+}
+
+/** Normalize HF card photo pool into { key, url? } rows (cap 5). */
+export function normalizeCardImages(raw: unknown): CreatorCardImage[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: CreatorCardImage[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (out.length >= 5) break;
+    if (typeof item === "string") {
+      const key = item.trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push({ key });
+      continue;
+    }
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const o = item as Record<string, unknown>;
+    const key =
+      asOptionalString(o.key) ??
+      asOptionalString(o.k) ??
+      asOptionalString(o.storage_key) ??
+      asOptionalString(o.storageKey);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      key,
+      url: asOptionalString(o.url) ?? asOptionalString(o.thumb_url) ?? asOptionalString(o.thumbUrl),
     });
   }
   return out;
@@ -1116,6 +1157,12 @@ export function flattenCreatorCabinetRaw(
     raw.personal_practices ?? webcam.personal_practices
   );
   const tipMenu = normalizeTipMenuItems(raw.tip_menu ?? live.tip_menu ?? live.tip_menu_items);
+  const cardImages =
+    normalizeCardImages(raw.card_images) ??
+    normalizeCardImages(media.card_images) ??
+    normalizeCardImages(media.card_image_pool) ??
+    normalizeCardImages(raw.card_image_keys) ??
+    normalizeCardImages(media.card_image_keys);
   const personalTemplates = normalizeCustomsTemplates(
     raw.personal_templates ?? customs.personal_templates ?? customs.templates
   );
@@ -1158,10 +1205,16 @@ export function flattenCreatorCabinetRaw(
     url_onlyfans: raw.url_onlyfans ?? profile.url_onlyfans,
     url_fansly: raw.url_fansly ?? profile.url_fansly,
     about_sort_order: raw.about_sort_order ?? profile.about_sort_order,
+    about_card_enabled:
+      asOptionalBool(raw.about_card_enabled) ??
+      asOptionalBool(profile.about_card_enabled) ??
+      asOptionalBool(profile.card_enabled) ??
+      asOptionalBool(raw.card_enabled),
     has_avatar: raw.has_avatar ?? media.has_avatar,
     has_banner: raw.has_banner ?? media.has_banner,
     avatar_url: raw.avatar_url ?? media.avatar_url,
     banner_url: raw.banner_url ?? media.banner_url,
+    ...(cardImages ? { card_images: cardImages } : {}),
     webcam_booking_enabled: raw.webcam_booking_enabled ?? webcam.enabled,
     webcam_booking_price_minor: raw.webcam_booking_price_minor ?? webcam.base_price_minor,
     webcam_practices_count:
@@ -1219,6 +1272,10 @@ export function flattenCreatorCabinetRaw(
     admission_token_minor: raw.admission_token_minor ?? live.admission_token_minor,
     payout_wallet_masked: raw.payout_wallet_masked ?? wallet.address_masked,
     payout_network: raw.payout_network ?? wallet.ticker,
+    payout_has_extra_id:
+      asOptionalBool(raw.payout_has_extra_id) ??
+      asOptionalBool(wallet.has_extra_id) ??
+      asOptionalBool(wallet.has_extra),
     ...(earningsFlat ? { earnings: earningsFlat } : {}),
   };
 }
@@ -1303,10 +1360,12 @@ export function normalizeCreatorCabinetDetail(
     url_onlyfans: asOptionalString(flat.url_onlyfans),
     url_fansly: asOptionalString(flat.url_fansly),
     about_sort_order: asOptionalNumber(flat.about_sort_order),
+    about_card_enabled: asOptionalBool(flat.about_card_enabled),
     has_avatar: asOptionalBool(flat.has_avatar) ?? Boolean(flat.avatar_url),
     has_banner: asOptionalBool(flat.has_banner) ?? Boolean(flat.banner_url),
     avatar_url: asOptionalString(flat.avatar_url),
     banner_url: asOptionalString(flat.banner_url),
+    card_images: normalizeCardImages(flat.card_images) ?? [],
     webcam_booking_enabled: asOptionalBool(flat.webcam_booking_enabled),
     webcam_booking_price_minor: asOptionalNumber(flat.webcam_booking_price_minor),
     webcam_practices_count: asOptionalNumber(flat.webcam_practices_count),
@@ -1331,6 +1390,7 @@ export function normalizeCreatorCabinetDetail(
     admission_token_minor: asOptionalNumber(flat.admission_token_minor),
     payout_wallet_masked: asOptionalString(flat.payout_wallet_masked),
     payout_network: asOptionalString(flat.payout_network),
+    payout_has_extra_id: asOptionalBool(flat.payout_has_extra_id),
     earnings: earningsRaw
       ? {
           unpaid_minor: asOptionalNumber(earningsRaw.unpaid_minor),
@@ -1377,6 +1437,86 @@ export async function fetchCreatorDetail(
         Boolean(nested && nested.actions_enabled === true),
     }
   );
+}
+
+export type CreatorMediaUploadKind = "avatar" | "banner" | "card_pool";
+
+export type CreatorMediaUploadResult = {
+  ok: boolean;
+  storage_key: string;
+  url?: string;
+  kind?: string;
+};
+
+/**
+ * HF multipart upload for creator card media (P4).
+ * POST /api/owner/creators/{id}/media/upload — fields: file, kind.
+ */
+export async function uploadCreatorMedia(
+  telegramId: string,
+  creatorId: string,
+  input: {
+    kind: CreatorMediaUploadKind;
+    bytes: Uint8Array | Buffer;
+    filename?: string;
+    contentType?: string;
+  },
+  deps?: OwnerApiDeps
+): Promise<CreatorMediaUploadResult> {
+  const secret = deps?.secret ?? config.ownerApiSecret;
+  const base = (deps?.baseUrl ?? config.siteBaseUrl).replace(/\/+$/, "");
+  if (!secret || secret === "change-me" || !base) {
+    throw new OwnerApiError("not_configured");
+  }
+  const form = new FormData();
+  const copy = Uint8Array.from(input.bytes);
+  const blob = new Blob([copy.buffer], {
+    type: input.contentType || "image/jpeg",
+  });
+  form.append("file", blob, input.filename || "photo.jpg");
+  form.append("kind", input.kind);
+  let res: Response;
+  try {
+    res = await (deps?.fetchImpl ?? fetch)(
+      `${base}/api/owner/creators/${encodeURIComponent(creatorId)}/media/upload`,
+      {
+        method: "POST",
+        redirect: "error",
+        headers: {
+          "X-Owner-Api-Secret": secret,
+          "X-Owner-Telegram-Id": telegramId,
+          Accept: "application/json",
+        },
+        body: form,
+        signal: AbortSignal.timeout(deps?.timeoutMs ?? 60_000),
+      }
+    );
+  } catch (err) {
+    console.warn("[ownerApi] media upload failed", redactSecrets(err));
+    throw new OwnerApiError("upstream");
+  }
+  if (!res.ok) throw await mapHttpError(res);
+  let body: Partial<CreatorMediaUploadResult> & {
+    key?: string;
+    storageKey?: string;
+  };
+  try {
+    body = (await res.json()) as typeof body;
+  } catch {
+    throw new OwnerApiError("upstream", res.status);
+  }
+  const storageKey =
+    (typeof body.storage_key === "string" && body.storage_key.trim()) ||
+    (typeof body.key === "string" && body.key.trim()) ||
+    (typeof body.storageKey === "string" && body.storageKey.trim()) ||
+    "";
+  if (!storageKey) throw new OwnerApiError("upstream", res.status, "missing_storage_key");
+  return {
+    ok: true,
+    storage_key: storageKey,
+    url: typeof body.url === "string" ? body.url : undefined,
+    kind: typeof body.kind === "string" ? body.kind : input.kind,
+  };
 }
 
 /** Strict allowlist for creator media thumbs on SITE_BASE_URL (/media/…). */

@@ -10,6 +10,7 @@ import {
   creatorDetailFromListItem,
   flattenCreatorCabinetRaw,
   normalizeBookingPractices,
+  normalizeCardImages,
   normalizeCreatorCabinetDetail,
   normalizeCustomsGroupCatalog,
   normalizeCustomsGroupOptIns,
@@ -21,6 +22,12 @@ import {
   type CreatorListItem,
   type IssueActionInput,
 } from "./ownerApi.js";
+import {
+  clearMediaHandoff,
+  getMediaHandoff,
+  resetMediaHandoffStoreForTests,
+  startMediaHandoff,
+} from "./mediaHandoff.js";
 
 const BOT_TOKEN = "123456:ABC-DEF";
 const OWNER_ID = 390914758;
@@ -625,8 +632,9 @@ test("Mini App HTML ships S2/S2a profile edit sheet chrome", async () => {
   assert.ok(html.includes("creator.profile.set_sort_order"));
   assert.ok(html.includes('id="edit-sheet"'));
   assert.ok(html.includes("openProfileEditSheet"));
-  assert.ok(!html.includes("creator.profile.set_slug"));
-  assert.ok(!html.includes("creator.payout.set_wallet"));
+  assert.ok(html.includes("creator.profile.set_slug"));
+  assert.ok(html.includes("openSlugChangeSheet"));
+  assert.ok(html.includes("creator.card.set_enabled"));
 });
 
 test("Mini App HTML ships S4 booking + S6a tip-menu editors", async () => {
@@ -648,8 +656,27 @@ test("Mini App HTML ships S4 booking + S6a tip-menu editors", async () => {
   assert.ok(html.includes("creator.live.save_tip_menu"));
   assert.ok(html.includes("typedConfirmDialog"));
   assert.ok(html.includes("Новые брони webcam не принимаются"));
-  assert.ok(!html.includes("creator.live.save_admission"));
-  assert.ok(!html.includes("creator.profile.set_slug"));
+  assert.ok(html.includes("creator.live.save_admission"));
+  assert.ok(html.includes("openAdmissionSheet"));
+});
+
+test("Mini App HTML ships P4 media wallet slug admission + C2", async () => {
+  const app = new Hono();
+  mountMiniAppRoutes(app, baseHubDeps());
+  const html = await (await app.request("/owner-app")).text();
+  assert.ok(html.includes("renderHubMedia"));
+  assert.ok(html.includes("renderHubWallet"));
+  assert.ok(html.includes("startMediaHandoff"));
+  assert.ok(html.includes("Изменить кошелёк"));
+  assert.ok(html.includes("Сохранить кошелёк"));
+  assert.ok(html.includes("creator.payout.set_wallet"));
+  assert.ok(html.includes("creator.media.set_card_pool"));
+  assert.ok(html.includes("creator.media.clear_banner"));
+  assert.ok(html.includes("media/handoff"));
+  assert.ok(html.includes("Да, подтверждаю"));
+  assert.ok(html.includes("Выплаты уйдут на новый адрес"));
+  assert.ok(html.includes("Старые ссылки /about/"));
+  assert.ok(html.includes("Обложка случайная"));
 });
 
 test("Mini App allowlists profile.patch and set_sort_order via actions/run", async () => {
@@ -720,17 +747,19 @@ test("Mini App allowlists profile.patch and set_sort_order via actions/run", asy
   assert.equal(sortPreview.status, 200);
   assert.equal(issued[1]?.action, "creator.profile.set_sort_order");
 
-  const dangerous = await app.request("/webapp/api/actions/run", {
+  const slugPreview = await app.request("/webapp/api/actions/run", {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": validInit },
     body: JSON.stringify({
       action: "creator.profile.set_slug",
       object_type: "creator_profile",
       object_id: CREATOR_ID,
+      payload: { slug: "nova", expected_version: 3 },
       confirm: false,
     }),
   });
-  assert.equal(dangerous.status, 400);
+  assert.equal(slugPreview.status, 200);
+  assert.equal(issued[2]?.action, "creator.profile.set_slug");
 });
 
 test("Mini App allowlists P2 booking and tip-menu actions via actions/run", async () => {
@@ -824,17 +853,19 @@ test("Mini App allowlists P2 booking and tip-menu actions via actions/run", asyn
   );
   assert.deepEqual(issued[2]?.payload, actions[2].payload);
 
-  const deferred = await app.request("/webapp/api/actions/run", {
+  const admission = await app.request("/webapp/api/actions/run", {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": validInit },
     body: JSON.stringify({
       action: "creator.live.save_admission",
       object_type: "creator_profile",
       object_id: CREATOR_ID,
+      payload: { admission_fiat_minor: 500, admission_token_minor: 0, expected_version: 4 },
       confirm: false,
     }),
   });
-  assert.equal(deferred.status, 400);
+  assert.equal(admission.status, 200);
+  assert.equal(issued[5]?.action, "creator.live.save_admission");
 });
 
 test("Mini App HTML ships S5 customs editors", async () => {
@@ -854,8 +885,6 @@ test("Mini App HTML ships S5 customs editors", async () => {
   assert.ok(html.includes("creator.customs.save_group_packages"));
   assert.ok(!html.includes("creator.customs.save_group_catalog"));
   assert.ok(!html.includes("creator.customs.save_collaboration"));
-  assert.ok(!html.includes("creator.live.save_admission"));
-  assert.ok(!html.includes("creator.profile.set_slug"));
 });
 
 test("Mini App allowlists P3 customs actions via actions/run", async () => {
@@ -972,4 +1001,185 @@ test("Mini App allowlists P3 customs actions via actions/run", async () => {
     }),
   });
   assert.equal(deferredCollab.status, 400);
+});
+
+test("normalizeCardImages caps at 5 and accepts string or object rows", () => {
+  const imgs = normalizeCardImages([
+    "k1",
+    { key: "k2", url: "https://symbolicpleasures.com/media/creator-cards/a.jpeg" },
+    { k: "k3" },
+    "k1",
+    "k4",
+    "k5",
+    "k6",
+  ]);
+  assert.equal(imgs?.length, 5);
+  assert.equal(imgs?.[0]?.key, "k1");
+  assert.equal(imgs?.[1]?.url?.includes("/media/"), true);
+});
+
+test("flattenCreatorCabinetRaw maps about_card_enabled card pool and wallet extra", () => {
+  const flat = flattenCreatorCabinetRaw({
+    id: CREATOR_ID,
+    slug: "kira",
+    profile: { about_card_enabled: false },
+    media: {
+      card_image_keys: ["a", "b"],
+      has_banner: true,
+    },
+    wallet: { address_masked: "0x…zz99", ticker: "symp", has_extra_id: true },
+  });
+  assert.equal(flat.about_card_enabled, false);
+  assert.equal((flat.card_images as any[])[1].key, "b");
+  assert.equal(flat.payout_has_extra_id, true);
+  assert.equal(flat.payout_network, "symp");
+});
+
+test("Mini App allowlists P4 dangerous media wallet admission actions", async () => {
+  const issued: IssueActionInput[] = [];
+  const app = new Hono();
+  mountMiniAppRoutes(
+    app,
+    baseHubDeps({
+      issue: async (_id, input) => {
+        issued.push(input);
+        return { ok: true, token: "tok-p4", step: 1, requires_confirm: true, expires_at: "2026-12-05T12:00:00Z" };
+      },
+      step: async () => ({
+        ok: true,
+        executed: false,
+        needs_confirm: true,
+        confirm_token: "ctok-p4",
+        action: "creator.payout.set_wallet",
+        object_type: "creator_profile",
+        object_id: CREATOR_ID,
+        preview: { summary: "wallet" },
+      }),
+      execute: async () => ({
+        ok: true,
+        executed: true,
+        action: "creator.payout.set_wallet",
+        object_type: "creator_profile",
+        object_id: CREATOR_ID,
+        status: "enabled",
+        version: 9,
+      }),
+    })
+  );
+
+  const validInit = signInitData({
+    auth_date: String(NOW_SEC),
+    user: JSON.stringify({ id: OWNER_ID, first_name: "Daniil" }),
+  });
+
+  const actions = [
+    {
+      action: "creator.profile.set_slug",
+      payload: { slug: "nova", expected_version: 8 },
+    },
+    {
+      action: "creator.card.set_enabled",
+      payload: { enabled: false, expected_version: 8 },
+    },
+    {
+      action: "creator.payout.set_wallet",
+      payload: { address: "0xabc123zzz9", ticker: "symp", expected_version: 8 },
+    },
+    {
+      action: "creator.live.save_admission",
+      payload: { admission_fiat_minor: 1000, admission_token_minor: 0, expected_version: 8 },
+    },
+    {
+      action: "creator.media.set_card_pool",
+      payload: { keys: ["k1", "k2"], expected_version: 8 },
+    },
+    {
+      action: "creator.media.clear_banner",
+      payload: { expected_version: 8 },
+    },
+    {
+      action: "creator.media.set_banner",
+      payload: { storage_key: "banner-1", expected_version: 8 },
+    },
+    {
+      action: "creator.media.set_avatar",
+      payload: { storage_key: "avatar-1", expected_version: 8 },
+    },
+  ] as const;
+
+  for (const spec of actions) {
+    const res = await app.request("/webapp/api/actions/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": validInit },
+      body: JSON.stringify({
+        action: spec.action,
+        object_type: "creator_profile",
+        object_id: CREATOR_ID,
+        payload: spec.payload,
+        confirm: false,
+      }),
+    });
+    assert.equal(res.status, 200, spec.action);
+  }
+  assert.deepEqual(
+    issued.map((i) => i.action),
+    actions.map((a) => a.action)
+  );
+});
+
+test("media handoff start endpoint arms bot session", async () => {
+  resetMediaHandoffStoreForTests();
+  const app = new Hono();
+  mountMiniAppRoutes(
+    app,
+    baseHubDeps({
+      creatorDetail: async () =>
+        normalizeCreatorCabinetDetail(
+          {
+            id: CREATOR_ID,
+            slug: "kira",
+            display_name: "Kira",
+            enabled: true,
+            version: 11,
+            created_at: "2026-11-02T00:00:00Z",
+            admin_path: "/admin?tab=creators",
+            actions_enabled: true,
+          },
+          { source: "hf", actionsEnabled: true }
+        ),
+    })
+  );
+  const validInit = signInitData({
+    auth_date: String(NOW_SEC),
+    user: JSON.stringify({ id: OWNER_ID, first_name: "Daniil" }),
+  });
+  const res = await app.request(`/webapp/api/creators/${CREATOR_ID}/media/handoff`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": validInit },
+    body: JSON.stringify({ kind: "card_pool", expected_version: 11 }),
+  });
+  assert.equal(res.status, 200);
+  const json = (await res.json()) as any;
+  assert.equal(json.ok, true);
+  assert.equal(json.handoff.kind, "card_pool");
+  const session = getMediaHandoff(String(OWNER_ID));
+  assert.ok(session);
+  assert.equal(session?.creatorId, CREATOR_ID);
+  assert.equal(session?.phase, "awaiting_photo");
+  clearMediaHandoff(String(OWNER_ID));
+});
+
+test("media handoff store start/clear", () => {
+  resetMediaHandoffStoreForTests();
+  const s = startMediaHandoff({
+    ownerId: String(OWNER_ID),
+    creatorId: CREATOR_ID,
+    slug: "kira",
+    kind: "banner",
+    expectedVersion: 3,
+  });
+  assert.equal(s.phase, "awaiting_photo");
+  assert.equal(getMediaHandoff(String(OWNER_ID))?.kind, "banner");
+  clearMediaHandoff(String(OWNER_ID));
+  assert.equal(getMediaHandoff(String(OWNER_ID)), undefined);
 });
