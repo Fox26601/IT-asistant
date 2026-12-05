@@ -355,7 +355,9 @@ export function renderOwnerMiniAppHtml(): string {
 
   const PRACTICE_MAX = 40;
   const TIP_MENU_MAX = 40;
+  const CUSTOMS_MAX = 40;
   const AUDIENCE_LABELS = { any: "Любая", men: "Мужчины", women: "Женщины" };
+  const CUSTOMS_KIND_LABELS = { photo: "Фото", video: "Видео" };
 
   const mainEl = document.getElementById("app-main");
   const drawerEl = document.getElementById("detail-drawer");
@@ -621,6 +623,90 @@ export function renderOwnerMiniAppHtml(): string {
       price_usd: "",
       active: true,
       sort_order: sortOrder || 0,
+    };
+  }
+
+  function cloneCustomsTemplates(list) {
+    return (Array.isArray(list) ? list : []).map((t, i) => ({
+      _key: "ct-" + i + "-" + Date.now().toString(36),
+      id: t.id || "",
+      kind: t.kind === "photo" ? "photo" : "video",
+      title: t.title || "",
+      price_usd: usdFromMinor(t.price_minor),
+      active: t.active !== false,
+    }));
+  }
+
+  function emptyCustomsTemplate(kind) {
+    return {
+      _key: "ct-new-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      id: "",
+      kind: kind === "photo" ? "photo" : "video",
+      title: "",
+      price_usd: "",
+      active: true,
+    };
+  }
+
+  function cloneGroupOptIns(c) {
+    const catalog = Array.isArray(c.group_catalog) ? c.group_catalog : [];
+    const optins = Array.isArray(c.group_optins) ? c.group_optins : [];
+    const byId = {};
+    optins.forEach((o) => {
+      if (o && o.practice_id) byId[o.practice_id] = o;
+    });
+    if (catalog.length) {
+      return catalog.map((prac, i) => {
+        const cur = byId[prac.id];
+        return {
+          _key: "go-" + i + "-" + (prac.id || ""),
+          practice_id: prac.id || "",
+          title: prac.title || (cur && cur.title) || "Практика",
+          description: prac.description || (cur && cur.description) || "",
+          selected: Boolean(cur && cur.active !== false),
+          price_usd: usdFromMinor(
+            (cur && cur.price_minor) || prac.default_price_minor || 0
+          ),
+          can_top: Boolean(cur && cur.can_top),
+          can_bottom: Boolean(cur && cur.can_bottom),
+        };
+      });
+    }
+    return optins.map((o, i) => ({
+      _key: "go-" + i + "-" + (o.practice_id || ""),
+      practice_id: o.practice_id || "",
+      title: o.title || "Практика",
+      description: o.description || "",
+      selected: o.active !== false,
+      price_usd: usdFromMinor(o.price_minor),
+      can_top: Boolean(o.can_top),
+      can_bottom: Boolean(o.can_bottom),
+    }));
+  }
+
+  function cloneGroupPackages(list) {
+    return (Array.isArray(list) ? list : []).map((p, i) => ({
+      _key: "gp-" + i + "-" + Date.now().toString(36),
+      id: p.id || "",
+      kind: p.kind === "photo" ? "photo" : "video",
+      label: p.label || "",
+      hint: p.hint || "",
+      price_usd: usdFromMinor(p.price_minor),
+      role_giving: Boolean(p.role_giving),
+      role_receiving: Boolean(p.role_receiving),
+    }));
+  }
+
+  function emptyGroupPackage() {
+    return {
+      _key: "gp-new-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      id: "",
+      kind: "video",
+      label: "",
+      hint: "",
+      price_usd: "",
+      role_giving: true,
+      role_receiving: false,
     };
   }
 
@@ -2140,6 +2226,781 @@ export function renderOwnerMiniAppHtml(): string {
     return wrap;
   }
 
+  function openCustomsTemplateSheet(row, onDone) {
+    const draft = {
+      kind: row.kind === "photo" ? "photo" : "video",
+      title: row.title || "",
+      price_usd: row.price_usd || "",
+      active: row.active !== false,
+    };
+    openSheet((box) => {
+      box.appendChild(
+        el("div", { class: "sheet-head" }, [
+          el("strong", { text: "Кастом · " + (CUSTOMS_KIND_LABELS[draft.kind] || draft.kind) }),
+          el("button", { class: "btn secondary", text: "✕", onclick: closeSheet }),
+        ])
+      );
+      const body = el("div", { class: "sheet-body" });
+      body.appendChild(el("div", { class: "field-label", text: "Тип" }));
+      const kindSel = el("select", { class: "field-input" });
+      [["photo", "Фото"], ["video", "Видео"]].forEach(([v, lab]) => {
+        const opt = document.createElement("option");
+        opt.value = v;
+        opt.textContent = lab;
+        if (v === draft.kind) opt.selected = true;
+        kindSel.appendChild(opt);
+      });
+      kindSel.addEventListener("change", () => { draft.kind = kindSel.value; });
+      body.appendChild(kindSel);
+      body.appendChild(el("div", { class: "field-label", text: "Название" }));
+      body.appendChild(el("input", {
+        type: "text",
+        maxlength: "500",
+        value: draft.title,
+        oninput: (e) => { draft.title = e.target.value; },
+      }));
+      body.appendChild(el("div", {
+        class: "field-label",
+        text: draft.kind === "video" ? "Цена ($ / мин)" : "Цена ($ / фото)",
+      }));
+      body.appendChild(el("input", {
+        type: "number",
+        min: "1",
+        step: "0.01",
+        value: draft.price_usd,
+        oninput: (e) => { draft.price_usd = e.target.value; },
+      }));
+      const activeLab = el("label", { class: "check-row" });
+      const activeCb = el("input", { type: "checkbox" });
+      activeCb.checked = draft.active;
+      activeCb.addEventListener("change", () => { draft.active = activeCb.checked; });
+      activeLab.appendChild(activeCb);
+      activeLab.appendChild(document.createTextNode(" Активен"));
+      body.appendChild(activeLab);
+      box.appendChild(body);
+      box.appendChild(
+        el("div", { class: "sheet-footer" }, [
+          el("button", { class: "btn secondary", text: "Отмена", onclick: closeSheet }),
+          el("button", {
+            class: "btn",
+            text: "Готово",
+            onclick: () => {
+              const title = String(draft.title || "").trim();
+              const minor = minorFromUsd(draft.price_usd);
+              if (title && (minor == null || minor < 100)) {
+                notifyAlert("Цена кастома не меньше $1.");
+                return;
+              }
+              closeSheet();
+              onDone({
+                ...row,
+                kind: draft.kind === "photo" ? "photo" : "video",
+                title: title,
+                price_usd: draft.price_usd,
+                active: Boolean(draft.active),
+              });
+            },
+          }),
+        ])
+      );
+    });
+  }
+
+  function openGroupPackageSheet(row, onDone) {
+    const draft = {
+      kind: row.kind === "photo" ? "photo" : "video",
+      label: row.label || "",
+      hint: row.hint || "",
+      price_usd: row.price_usd || "",
+      role_giving: Boolean(row.role_giving),
+      role_receiving: Boolean(row.role_receiving),
+    };
+    openSheet((box) => {
+      box.appendChild(
+        el("div", { class: "sheet-head" }, [
+          el("strong", { text: "Свой group-пакет" }),
+          el("button", { class: "btn secondary", text: "✕", onclick: closeSheet }),
+        ])
+      );
+      const body = el("div", { class: "sheet-body" });
+      body.appendChild(el("div", { class: "field-label", text: "Тип" }));
+      const kindSel = el("select", { class: "field-input" });
+      [["photo", "Фото"], ["video", "Видео"]].forEach(([v, lab]) => {
+        const opt = document.createElement("option");
+        opt.value = v;
+        opt.textContent = lab;
+        if (v === draft.kind) opt.selected = true;
+        kindSel.appendChild(opt);
+      });
+      kindSel.addEventListener("change", () => { draft.kind = kindSel.value; });
+      body.appendChild(kindSel);
+      body.appendChild(el("div", { class: "field-label", text: "Название" }));
+      body.appendChild(el("input", {
+        type: "text",
+        maxlength: "500",
+        value: draft.label,
+        oninput: (e) => { draft.label = e.target.value; },
+      }));
+      body.appendChild(el("div", { class: "field-label", text: "Подсказка" }));
+      body.appendChild(el("textarea", {
+        rows: "2",
+        maxlength: "500",
+        value: draft.hint,
+        oninput: (e) => { draft.hint = e.target.value; },
+      }));
+      body.appendChild(el("div", { class: "field-label", text: "Цена ($)" }));
+      body.appendChild(el("input", {
+        type: "number",
+        min: "1",
+        step: "0.01",
+        value: draft.price_usd,
+        oninput: (e) => { draft.price_usd = e.target.value; },
+      }));
+      [["role_giving", "Top / giving"], ["role_receiving", "Bottom / receiving"]].forEach(([key, lab]) => {
+        const rowLab = el("label", { class: "check-row" });
+        const cb = el("input", { type: "checkbox" });
+        cb.checked = Boolean(draft[key]);
+        cb.addEventListener("change", () => { draft[key] = cb.checked; });
+        rowLab.appendChild(cb);
+        rowLab.appendChild(document.createTextNode(" " + lab));
+        body.appendChild(rowLab);
+      });
+      box.appendChild(body);
+      box.appendChild(
+        el("div", { class: "sheet-footer" }, [
+          el("button", { class: "btn secondary", text: "Отмена", onclick: closeSheet }),
+          el("button", {
+            class: "btn",
+            text: "Готово",
+            onclick: () => {
+              const label = String(draft.label || "").trim();
+              const minor = minorFromUsd(draft.price_usd);
+              if (label && (minor == null || minor < 100)) {
+                notifyAlert("Цена пакета не меньше $1.");
+                return;
+              }
+              closeSheet();
+              onDone({
+                ...row,
+                kind: draft.kind === "photo" ? "photo" : "video",
+                label: label,
+                hint: String(draft.hint || "").trim(),
+                price_usd: draft.price_usd,
+                role_giving: Boolean(draft.role_giving),
+                role_receiving: Boolean(draft.role_receiving),
+              });
+            },
+          }),
+        ])
+      );
+    });
+  }
+
+  function customsTemplatesPayload(rows) {
+    return rows
+      .map((r) => {
+        const title = String(r.title || "").trim();
+        if (!title || r.active === false) return null;
+        const minor = minorFromUsd(r.price_usd);
+        return {
+          id: r.id || undefined,
+          kind: r.kind === "photo" ? "photo" : "video",
+          title: title,
+          price_minor: minor == null ? 0 : minor,
+          active: true,
+        };
+      })
+      .filter(Boolean);
+  }
+
+  function groupOptInPayload(rows) {
+    return rows
+      .filter((r) => r.selected && r.practice_id && (r.can_top || r.can_bottom))
+      .map((r) => {
+        const minor = minorFromUsd(r.price_usd);
+        return {
+          practice_id: r.practice_id,
+          price_minor: minor == null ? 0 : minor,
+          can_top: Boolean(r.can_top),
+          can_bottom: Boolean(r.can_bottom),
+          active: true,
+        };
+      });
+  }
+
+  function groupPackagesPayload(rows) {
+    return rows
+      .map((r) => {
+        const label = String(r.label || "").trim();
+        if (!label) return null;
+        const minor = minorFromUsd(r.price_usd);
+        return {
+          id: r.id || undefined,
+          kind: r.kind === "photo" ? "photo" : "video",
+          label: label,
+          hint: String(r.hint || "").trim(),
+          price_minor: minor == null ? 0 : minor,
+          unit_price: minor == null ? "" : (minor / 100).toFixed(2),
+          role_giving: Boolean(r.role_giving),
+          role_receiving: Boolean(r.role_receiving),
+        };
+      })
+      .filter(Boolean);
+  }
+
+  function renderPersonalCustomsEditor(c) {
+    const draft = {
+      boundaries: c.personal_customs_boundaries || "",
+      rows: cloneCustomsTemplates(c.personal_templates),
+      kindTab: "photo",
+    };
+    if (!draft.rows.length) draft.rows.push(emptyCustomsTemplate("photo"));
+
+    const wrap = el("div", { style: "display:flex;flex-direction:column;gap:12px" });
+    wrap.appendChild(
+      el("div", { class: "row" }, [
+        el("button", {
+          class: "btn secondary",
+          text: "← Кастомы",
+          onclick: () => {
+            state.hubSubView = "";
+            paintCreatorHub(c);
+          },
+        }),
+        el("strong", { text: "Personal · @" + c.slug }),
+      ])
+    );
+
+    const card = el("div", { class: "card" });
+    card.appendChild(el("div", { class: "field-label", text: "Границы / hard limits" }));
+    card.appendChild(el("textarea", {
+      rows: "3",
+      maxlength: "2000",
+      value: draft.boundaries,
+      oninput: (e) => { draft.boundaries = e.target.value; },
+    }));
+    card.appendChild(el("div", {
+      class: "muted",
+      text: "Что ассистент должен отказать в personal-кастомах. Макс. 2000.",
+    }));
+
+    const chips = el("div", { class: "chips", style: "margin-top:10px" });
+    const list = el("div", { style: "display:flex;flex-direction:column;gap:8px;margin-top:10px" });
+
+    const paintKindChips = () => {
+      chips.innerHTML = "";
+      ["photo", "video"].forEach((kind) => {
+        const count = draft.rows.filter((r) => r.kind === kind).length;
+        chips.appendChild(
+          el("button", {
+            class: "chip" + (draft.kindTab === kind ? " active" : ""),
+            text: (CUSTOMS_KIND_LABELS[kind] || kind) + (count ? " · " + count : ""),
+            onclick: () => {
+              draft.kindTab = kind;
+              paintKindChips();
+              paintRows();
+            },
+          })
+        );
+      });
+    };
+
+    const paintRows = () => {
+      list.innerHTML = "";
+      const visible = draft.rows
+        .map((row, idx) => ({ row, idx }))
+        .filter(({ row }) => row.kind === draft.kindTab);
+      if (!visible.length) {
+        list.appendChild(el("div", {
+          class: "muted",
+          text: draft.kindTab === "photo" ? "Нет photo-кастомов." : "Нет video-кастомов.",
+        }));
+        return;
+      }
+      visible.forEach(({ row, idx }) => {
+        list.appendChild(
+          el("div", { class: "menu-row" }, [
+            el("div", {
+              class: "menu-row-title",
+              text: (row.title || "Без названия") + (row.active === false ? " · выкл" : ""),
+            }),
+            el("div", {
+              class: "muted",
+              text:
+                (row.price_usd ? "$" + row.price_usd : "—") +
+                (row.kind === "video" ? " / мин" : " / фото"),
+            }),
+            el("div", { class: "row" }, [
+              el("button", {
+                class: "btn secondary",
+                text: "Править",
+                onclick: () => openCustomsTemplateSheet(row, (next) => {
+                  draft.rows[idx] = next;
+                  paintKindChips();
+                  paintRows();
+                }),
+              }),
+              el("button", {
+                class: "btn danger",
+                text: "Удалить",
+                onclick: () => {
+                  draft.rows = draft.rows.filter((_, i) => i !== idx);
+                  if (!draft.rows.length) draft.rows.push(emptyCustomsTemplate(draft.kindTab));
+                  paintKindChips();
+                  paintRows();
+                },
+              }),
+            ]),
+          ])
+        );
+      });
+    };
+
+    paintKindChips();
+    paintRows();
+    card.appendChild(chips);
+    card.appendChild(list);
+
+    const actions = el("div", { class: "row", style: "margin-top:10px;flex-wrap:wrap;gap:6px" });
+    actions.appendChild(
+      el("button", {
+        class: "btn secondary",
+        text: "Добавить",
+        onclick: () => {
+          if (draft.rows.length >= CUSTOMS_MAX) {
+            notifyAlert("Максимум " + CUSTOMS_MAX + " шаблонов.");
+            return;
+          }
+          draft.rows.push(emptyCustomsTemplate(draft.kindTab));
+          paintKindChips();
+          paintRows();
+        },
+      })
+    );
+    const flags = (state.boot && state.boot.flags) || {};
+    const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
+    if (canEdit) {
+      actions.appendChild(
+        el("button", {
+          class: "btn",
+          text: "Сохранить",
+          onclick: async () => {
+            const templates = customsTemplatesPayload(draft.rows);
+            for (const t of templates) {
+              if (t.price_minor < 100) {
+                notifyAlert("У «" + t.title + "» цена меньше $1.");
+                return;
+              }
+            }
+            if (templates.length > CUSTOMS_MAX) {
+              notifyAlert("Максимум " + CUSTOMS_MAX + " шаблонов.");
+              return;
+            }
+            const confirmText =
+              "Сохранить personal-кастомы @" + c.slug + "?\\nШаблонов: " + templates.length;
+            try {
+              const ok = await confirmDialog(confirmText);
+              if (!ok) return;
+              await runCreatorAction(
+                c,
+                "creator.customs.save_personal",
+                {
+                  boundaries: String(draft.boundaries || "").trim(),
+                  templates: templates,
+                },
+                confirmText,
+                "customs"
+              );
+              state.hubSubView = "";
+            } catch (e) {
+              notifyAlert(e.message || "Не удалось сохранить personal-кастомы.");
+            }
+          },
+        })
+      );
+    } else {
+      actions.appendChild(el("span", { class: "muted", text: "Запись выключена" }));
+    }
+    card.appendChild(actions);
+    wrap.appendChild(card);
+    return wrap;
+  }
+
+  function renderGroupOptInEditor(c) {
+    const draft = { rows: cloneGroupOptIns(c) };
+    const wrap = el("div", { style: "display:flex;flex-direction:column;gap:12px" });
+    wrap.appendChild(
+      el("div", { class: "row" }, [
+        el("button", {
+          class: "btn secondary",
+          text: "← Кастомы",
+          onclick: () => {
+            state.hubSubView = "";
+            paintCreatorHub(c);
+          },
+        }),
+        el("strong", { text: "Group opt-in · @" + c.slug }),
+      ])
+    );
+    const card = el("div", { class: "card" });
+    card.appendChild(el("div", {
+      class: "muted",
+      text: "Каталог практик read-only. Вкл. Offered, цена ≥ $1, Top и/или Bottom.",
+    }));
+    const list = el("div", { style: "display:flex;flex-direction:column;gap:8px;margin-top:10px" });
+    const paintRows = () => {
+      list.innerHTML = "";
+      if (!draft.rows.length) {
+        list.appendChild(el("div", {
+          class: "muted",
+          text: "Каталог пуст — добавь практики в админке, затем обнови карточку.",
+        }));
+        return;
+      }
+      draft.rows.forEach((row, idx) => {
+        const roles = [];
+        if (row.can_top) roles.push("Top");
+        if (row.can_bottom) roles.push("Bottom");
+        list.appendChild(
+          el("div", { class: "menu-row" }, [
+            el("div", {
+              class: "menu-row-title",
+              text: (row.title || "Практика") + (row.selected ? "" : " · выкл"),
+            }),
+            el("div", {
+              class: "muted",
+              text:
+                (row.price_usd ? "$" + row.price_usd + " / мин" : "—") +
+                (roles.length ? " · " + roles.join("/") : ""),
+            }),
+            row.description
+              ? el("div", { class: "muted", text: row.description })
+              : null,
+            el("div", { class: "row", style: "flex-wrap:wrap;gap:6px" }, [
+              el("button", {
+                class: "btn secondary",
+                text: row.selected ? "Offered ✓" : "Offered",
+                onclick: () => {
+                  row.selected = !row.selected;
+                  if (row.selected && !row.can_top && !row.can_bottom) row.can_top = true;
+                  paintRows();
+                },
+              }),
+              el("button", {
+                class: "btn secondary",
+                text: row.can_top ? "Top ✓" : "Top",
+                onclick: () => {
+                  if (!row.selected) return;
+                  row.can_top = !row.can_top;
+                  paintRows();
+                },
+              }),
+              el("button", {
+                class: "btn secondary",
+                text: row.can_bottom ? "Bottom ✓" : "Bottom",
+                onclick: () => {
+                  if (!row.selected) return;
+                  row.can_bottom = !row.can_bottom;
+                  paintRows();
+                },
+              }),
+              el("button", {
+                class: "btn secondary",
+                text: "Цена",
+                onclick: () => {
+                  openSheet((box) => {
+                    const priceDraft = { price_usd: row.price_usd || "" };
+                    box.appendChild(
+                      el("div", { class: "sheet-head" }, [
+                        el("strong", { text: "Цена / мин · " + (row.title || "") }),
+                        el("button", { class: "btn secondary", text: "✕", onclick: closeSheet }),
+                      ])
+                    );
+                    const body = el("div", { class: "sheet-body" });
+                    body.appendChild(el("div", { class: "field-label", text: "USD / мин" }));
+                    body.appendChild(el("input", {
+                      type: "number",
+                      min: "1",
+                      step: "0.01",
+                      value: priceDraft.price_usd,
+                      oninput: (e) => { priceDraft.price_usd = e.target.value; },
+                    }));
+                    box.appendChild(body);
+                    box.appendChild(
+                      el("div", { class: "sheet-footer" }, [
+                        el("button", { class: "btn secondary", text: "Отмена", onclick: closeSheet }),
+                        el("button", {
+                          class: "btn",
+                          text: "Готово",
+                          onclick: () => {
+                            const minor = minorFromUsd(priceDraft.price_usd);
+                            if (minor == null || minor < 100) {
+                              notifyAlert("Цена не меньше $1.");
+                              return;
+                            }
+                            row.price_usd = priceDraft.price_usd;
+                            closeSheet();
+                            paintRows();
+                          },
+                        }),
+                      ])
+                    );
+                  });
+                },
+              }),
+            ]),
+          ])
+        );
+      });
+    };
+    paintRows();
+    card.appendChild(list);
+
+    const flags = (state.boot && state.boot.flags) || {};
+    const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
+    const actions = el("div", { class: "row", style: "margin-top:10px;flex-wrap:wrap;gap:6px" });
+    if (canEdit && draft.rows.length) {
+      actions.appendChild(
+        el("button", {
+          class: "btn",
+          text: "Сохранить opt-in",
+          onclick: async () => {
+            const optins = groupOptInPayload(draft.rows);
+            for (const o of optins) {
+              if (o.price_minor < 100) {
+                notifyAlert("Цена opt-in меньше $1.");
+                return;
+              }
+              if (!o.can_top && !o.can_bottom) {
+                notifyAlert("У каждой offered практики нужен Top и/или Bottom.");
+                return;
+              }
+            }
+            const confirmText =
+              "Сохранить group opt-in @" + c.slug + "?\\nOffered: " + optins.length;
+            try {
+              const ok = await confirmDialog(confirmText);
+              if (!ok) return;
+              await runCreatorAction(
+                c,
+                "creator.customs.save_group_optin",
+                { items: optins },
+                confirmText,
+                "customs"
+              );
+              state.hubSubView = "";
+            } catch (e) {
+              notifyAlert(e.message || "Не удалось сохранить opt-in.");
+            }
+          },
+        })
+      );
+    } else if (!canEdit) {
+      actions.appendChild(el("span", { class: "muted", text: "Запись выключена" }));
+    }
+    if (c.admin_path) {
+      actions.appendChild(
+        el("button", {
+          class: "btn secondary",
+          text: "Каталог в админке",
+          onclick: () => {
+            const base = (state.boot && state.boot.site_base) || "";
+            const path = c.admin_path.startsWith("http")
+              ? c.admin_path
+              : (base ? base.replace(/\/+$/, "") + c.admin_path : c.admin_path);
+            if (tg && typeof tg.openLink === "function" && path.startsWith("http")) {
+              try { tg.openLink(path); return; } catch {}
+            }
+            if (path.startsWith("http")) window.open(path, "_blank");
+            else notifyAlert(path);
+          },
+        })
+      );
+    }
+    card.appendChild(actions);
+    wrap.appendChild(card);
+    return wrap;
+  }
+
+  function renderGroupPackagesEditor(c) {
+    const draft = { rows: cloneGroupPackages(c.group_packages) };
+    if (!draft.rows.length) draft.rows.push(emptyGroupPackage());
+    const wrap = el("div", { style: "display:flex;flex-direction:column;gap:12px" });
+    wrap.appendChild(
+      el("div", { class: "row" }, [
+        el("button", {
+          class: "btn secondary",
+          text: "← Кастомы",
+          onclick: () => {
+            state.hubSubView = "";
+            paintCreatorHub(c);
+          },
+        }),
+        el("strong", { text: "Свои пакеты · @" + c.slug }),
+      ])
+    );
+    const card = el("div", { class: "card" });
+    const list = el("div", { style: "display:flex;flex-direction:column;gap:8px" });
+    const paintRows = () => {
+      list.innerHTML = "";
+      draft.rows.forEach((row, idx) => {
+        const roles = [];
+        if (row.role_giving) roles.push("Top");
+        if (row.role_receiving) roles.push("Bottom");
+        list.appendChild(
+          el("div", { class: "menu-row" }, [
+            el("div", {
+              class: "menu-row-title",
+              text:
+                (CUSTOMS_KIND_LABELS[row.kind] || row.kind) +
+                " · " + (row.label || "Без названия"),
+            }),
+            el("div", {
+              class: "muted",
+              text:
+                (row.price_usd ? "$" + row.price_usd : "—") +
+                (roles.length ? " · " + roles.join("/") : "") +
+                (row.hint ? " · " + row.hint : ""),
+            }),
+            el("div", { class: "row" }, [
+              el("button", {
+                class: "btn secondary",
+                text: "Править",
+                onclick: () => openGroupPackageSheet(row, (next) => {
+                  draft.rows[idx] = next;
+                  paintRows();
+                }),
+              }),
+              el("button", {
+                class: "btn danger",
+                text: "Удалить",
+                onclick: () => {
+                  draft.rows = draft.rows.filter((_, i) => i !== idx);
+                  if (!draft.rows.length) draft.rows.push(emptyGroupPackage());
+                  paintRows();
+                },
+              }),
+            ]),
+          ])
+        );
+      });
+    };
+    paintRows();
+    card.appendChild(list);
+    const actions = el("div", { class: "row", style: "margin-top:10px;flex-wrap:wrap;gap:6px" });
+    actions.appendChild(
+      el("button", {
+        class: "btn secondary",
+        text: "Добавить",
+        onclick: () => {
+          if (draft.rows.length >= CUSTOMS_MAX) {
+            notifyAlert("Максимум " + CUSTOMS_MAX + " пакетов.");
+            return;
+          }
+          draft.rows.push(emptyGroupPackage());
+          paintRows();
+        },
+      })
+    );
+    const flags = (state.boot && state.boot.flags) || {};
+    const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
+    if (canEdit) {
+      actions.appendChild(
+        el("button", {
+          class: "btn",
+          text: "Сохранить пакеты",
+          onclick: async () => {
+            const packages = groupPackagesPayload(draft.rows);
+            for (const p of packages) {
+              if (p.price_minor < 100) {
+                notifyAlert("У «" + p.label + "» цена меньше $1.");
+                return;
+              }
+            }
+            const confirmText =
+              "Сохранить свои group-пакеты @" + c.slug + "?\\nПакетов: " + packages.length;
+            try {
+              const ok = await confirmDialog(confirmText);
+              if (!ok) return;
+              await runCreatorAction(
+                c,
+                "creator.customs.save_group_packages",
+                { packages: packages },
+                confirmText,
+                "customs"
+              );
+              state.hubSubView = "";
+            } catch (e) {
+              notifyAlert(e.message || "Не удалось сохранить пакеты.");
+            }
+          },
+        })
+      );
+    } else {
+      actions.appendChild(el("span", { class: "muted", text: "Запись выключена" }));
+    }
+    card.appendChild(actions);
+    wrap.appendChild(card);
+    return wrap;
+  }
+
+  function renderHubCustoms(c) {
+    if (!c.detail_available) return renderHubStub("Кастомы");
+    if (state.hubSubView === "personal_customs") return renderPersonalCustomsEditor(c);
+    if (state.hubSubView === "group_optin") return renderGroupOptInEditor(c);
+    if (state.hubSubView === "group_packages") return renderGroupPackagesEditor(c);
+
+    const personalCount =
+      c.personal_customs_count != null
+        ? c.personal_customs_count
+        : (c.personal_templates || []).filter((t) => t.active !== false).length;
+    const optInCount =
+      c.group_optin_count != null
+        ? c.group_optin_count
+        : (c.group_optins || []).filter((o) => o.active !== false).length;
+    const packagesCount =
+      c.group_packages_count != null
+        ? c.group_packages_count
+        : (c.group_packages || []).length;
+
+    const wrap = el("div", { style: "display:flex;flex-direction:column;gap:12px" });
+    wrap.appendChild(
+      el("div", { class: "card" }, [
+        el("strong", { text: "Кастомы" }),
+        el("div", {
+          class: "muted",
+          text:
+            "Personal " + personalCount +
+            " · group opt-in " + optInCount +
+            " · свои пакеты " + packagesCount,
+        }),
+      ])
+    );
+
+    const chips = el("div", { class: "chips" });
+    [
+      ["personal_customs", "Personal"],
+      ["group_optin", "Group opt-in"],
+      ["group_packages", "Свои пакеты"],
+    ].forEach(([id, label]) => {
+      chips.appendChild(
+        el("button", {
+          class: "chip",
+          text: label,
+          onclick: () => {
+            state.hubSubView = id;
+            paintCreatorHub(c);
+          },
+        })
+      );
+    });
+    wrap.appendChild(el("div", { class: "card" }, [
+      el("strong", { text: "Разделы" }),
+      chips,
+    ]));
+    return wrap;
+  }
+
   function renderHubBooking(c) {
     if (!c.detail_available) return renderHubStub("Бронь");
     if (state.hubSubView === "webcam_menu") return renderPracticeMenuEditor(c, "webcam");
@@ -2251,7 +3112,7 @@ export function renderOwnerMiniAppHtml(): string {
       case "profile": return renderHubProfile(c);
       case "media": return renderHubMedia(c);
       case "booking": return renderHubBooking(c);
-      case "customs": return renderHubStub("Кастомы");
+      case "customs": return renderHubCustoms(c);
       case "live": return renderHubLive(c);
       case "wallet": return renderHubStub("Кошелёк");
       case "earnings": return renderHubStub("Доход");

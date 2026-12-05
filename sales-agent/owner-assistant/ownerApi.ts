@@ -767,6 +767,47 @@ export type CreatorTipMenuItem = {
   sort_order?: number;
 };
 
+/** Personal customs template (photo / video). */
+export type CustomsTemplateKind = "photo" | "video";
+
+export type CreatorCustomsTemplate = {
+  id?: string;
+  kind: CustomsTemplateKind;
+  title: string;
+  price_minor: number;
+  active: boolean;
+};
+
+/** Shared group-practice catalog row (titles for opt-in). */
+export type CreatorCustomsGroupCatalogItem = {
+  id: string;
+  title: string;
+  description?: string;
+  default_price_minor?: number;
+};
+
+/** Creator opt-in to a catalog practice (price + Top/Bottom). */
+export type CreatorCustomsGroupOptIn = {
+  practice_id: string;
+  price_minor: number;
+  can_top: boolean;
+  can_bottom: boolean;
+  active: boolean;
+  title?: string;
+  description?: string;
+};
+
+/** Own group packages (per-owner customs_group_package rows). */
+export type CreatorCustomsGroupPackage = {
+  id?: string;
+  kind: CustomsTemplateKind;
+  label: string;
+  hint?: string;
+  price_minor: number;
+  role_giving: boolean;
+  role_receiving: boolean;
+};
+
 /** Full creator cabinet DTO from HF GET /api/owner/creators/{id} (P0 read card). */
 export type CreatorCabinetDetail = {
   id: string;
@@ -811,7 +852,14 @@ export type CreatorCabinetDetail = {
   personal_boundaries?: string;
   personal_practices?: CreatorBookingPractice[];
   personal_customs_count?: number;
+  personal_customs_boundaries?: string;
+  personal_templates?: CreatorCustomsTemplate[];
   group_optin?: boolean;
+  group_optin_count?: number;
+  group_catalog?: CreatorCustomsGroupCatalogItem[];
+  group_optins?: CreatorCustomsGroupOptIn[];
+  group_packages_count?: number;
+  group_packages?: CreatorCustomsGroupPackage[];
   live_room_slug?: string;
   tip_menu_count?: number;
   tip_menu?: CreatorTipMenuItem[];
@@ -905,6 +953,135 @@ export function normalizeTipMenuItems(raw: unknown): CreatorTipMenuItem[] | unde
   return out;
 }
 
+function normalizeCustomsKind(raw: unknown): CustomsTemplateKind {
+  return String(raw ?? "").toLowerCase() === "photo" ? "photo" : "video";
+}
+
+function priceMinorFromUnknown(o: Record<string, unknown>): number {
+  const direct =
+    asOptionalNumber(o.price_minor) ??
+    asOptionalNumber(o.priceMinor) ??
+    asOptionalNumber(o.custom_price_per_minute_minor) ??
+    asOptionalNumber(o.default_price_minor) ??
+    asOptionalNumber(o.defaultMinor);
+  if (direct != null) return direct;
+  const unit =
+    asOptionalString(o.unit_price) ??
+    asOptionalString(o.unitPrice) ??
+    (typeof o.price === "string" || typeof o.price === "number" ? String(o.price) : undefined);
+  if (unit != null) {
+    const n = Number(String(unit).replace(",", "."));
+    if (Number.isFinite(n)) return Math.round(n * 100);
+  }
+  return 0;
+}
+
+/** Normalize personal customs templates (photo/video). */
+export function normalizeCustomsTemplates(raw: unknown): CreatorCustomsTemplate[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: CreatorCustomsTemplate[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const o = item as Record<string, unknown>;
+    out.push({
+      id: asOptionalString(o.id),
+      kind: normalizeCustomsKind(o.kind),
+      title: asOptionalString(o.title) ?? asOptionalString(o.label) ?? "",
+      price_minor: priceMinorFromUnknown(o),
+      active: o.active !== false,
+    });
+  }
+  return out;
+}
+
+/** Normalize shared group-practice catalog rows. */
+export function normalizeCustomsGroupCatalog(
+  raw: unknown
+): CreatorCustomsGroupCatalogItem[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: CreatorCustomsGroupCatalogItem[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const o = item as Record<string, unknown>;
+    const id = asOptionalString(o.id) ?? asOptionalString(o.practice_id) ?? asOptionalString(o.practiceId);
+    if (!id) continue;
+    out.push({
+      id,
+      title: asOptionalString(o.title) ?? asOptionalString(o.label) ?? "",
+      description: asOptionalString(o.description) ?? asOptionalString(o.descriptionTxt) ?? "",
+      default_price_minor: priceMinorFromUnknown(o) || undefined,
+    });
+  }
+  return out;
+}
+
+/** Normalize creator group opt-in rows. */
+export function normalizeCustomsGroupOptIns(raw: unknown): CreatorCustomsGroupOptIn[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: CreatorCustomsGroupOptIn[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const o = item as Record<string, unknown>;
+    const practiceId =
+      asOptionalString(o.practice_id) ??
+      asOptionalString(o.practiceId) ??
+      asOptionalString(o.id);
+    if (!practiceId) continue;
+    const canTop =
+      o.can_top === true ||
+      o.canTop === true ||
+      o.role_giving === true ||
+      o.roleGiving === true;
+    const canBottom =
+      o.can_bottom === true ||
+      o.canBottom === true ||
+      o.role_receiving === true ||
+      o.roleReceiving === true;
+    const selected =
+      o.active !== false &&
+      o.selected !== false &&
+      o.checked !== false &&
+      (o.offered !== false);
+    out.push({
+      practice_id: practiceId,
+      price_minor: priceMinorFromUnknown(o),
+      can_top: canTop,
+      can_bottom: canBottom,
+      active: selected,
+      title: asOptionalString(o.title) ?? asOptionalString(o.label),
+      description: asOptionalString(o.description) ?? asOptionalString(o.descriptionTxt),
+    });
+  }
+  return out;
+}
+
+/** Normalize own group packages. */
+export function normalizeCustomsGroupPackages(
+  raw: unknown
+): CreatorCustomsGroupPackage[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: CreatorCustomsGroupPackage[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const o = item as Record<string, unknown>;
+    out.push({
+      id: asOptionalString(o.id),
+      kind: normalizeCustomsKind(o.kind),
+      label: asOptionalString(o.label) ?? asOptionalString(o.title) ?? "",
+      hint: asOptionalString(o.hint) ?? "",
+      price_minor: priceMinorFromUnknown(o),
+      role_giving:
+        o.role_giving === true || o.roleGiving === true || o.can_top === true || o.canTop === true,
+      role_receiving:
+        o.role_receiving === true ||
+        o.roleReceiving === true ||
+        o.can_bottom === true ||
+        o.canBottom === true,
+    });
+  }
+  return out;
+}
+
 /**
  * HF GET detail nests profile/media/webcam/live/customs/wallet.
  * Mini App + tests use a flat cabinet DTO; flatten nested blocks when present.
@@ -931,12 +1108,41 @@ export function flattenCreatorCabinetRaw(
       };
     }
   }
-  const groupOptInCount = asOptionalNumber(customs.group_optin_active);
+  const groupOptInCount = asOptionalNumber(
+    customs.group_optin_active ?? customs.group_optin_count ?? customs.optin_active
+  );
   const webcamPractices = normalizeBookingPractices(raw.webcam_practices ?? webcam.practices);
   const personalPractices = normalizeBookingPractices(
     raw.personal_practices ?? webcam.personal_practices
   );
   const tipMenu = normalizeTipMenuItems(raw.tip_menu ?? live.tip_menu ?? live.tip_menu_items);
+  const personalTemplates = normalizeCustomsTemplates(
+    raw.personal_templates ?? customs.personal_templates ?? customs.templates
+  );
+  const groupCatalog = normalizeCustomsGroupCatalog(
+    raw.group_catalog ?? customs.group_catalog ?? customs.catalog
+  );
+  const groupOptIns = normalizeCustomsGroupOptIns(
+    raw.group_optins ??
+      raw.group_optin ??
+      customs.group_optins ??
+      customs.group_optin ??
+      customs.optins
+  );
+  const groupPackages = normalizeCustomsGroupPackages(
+    raw.group_packages ??
+      customs.group_packages ??
+      customs.own_packages ??
+      customs.packages ??
+      customs.ownGroupRows
+  );
+  const groupPackagesCount = asOptionalNumber(
+    raw.group_packages_count ??
+      customs.packages_active ??
+      customs.packages_total ??
+      customs.own_packages_active ??
+      (groupPackages ? groupPackages.length : undefined)
+  );
   return {
     ...raw,
     tagline: raw.tagline ?? profile.tagline,
@@ -974,10 +1180,34 @@ export function flattenCreatorCabinetRaw(
       raw.personal_boundaries ?? webcam.personal_boundaries ?? webcam.personal_practices_boundaries,
     ...(personalPractices ? { personal_practices: personalPractices } : {}),
     personal_customs_count:
-      raw.personal_customs_count ?? customs.personal_active ?? customs.personal_total,
+      raw.personal_customs_count ??
+      customs.personal_active ??
+      customs.personal_total ??
+      (personalTemplates ? personalTemplates.filter((t) => t.active).length : undefined),
+    personal_customs_boundaries:
+      raw.personal_customs_boundaries ??
+      customs.personal_customs_boundaries ??
+      customs.personal_boundaries ??
+      customs.boundaries,
+    ...(personalTemplates ? { personal_templates: personalTemplates } : {}),
     group_optin:
-      raw.group_optin ??
-      (groupOptInCount !== undefined ? groupOptInCount > 0 : undefined),
+      typeof raw.group_optin === "boolean"
+        ? raw.group_optin
+        : typeof customs.group_optin === "boolean"
+          ? customs.group_optin
+          : groupOptInCount !== undefined
+            ? groupOptInCount > 0
+            : groupOptIns
+              ? groupOptIns.some((o) => o.active)
+              : undefined,
+    group_optin_count:
+      asOptionalNumber(raw.group_optin_count) ??
+      groupOptInCount ??
+      (groupOptIns ? groupOptIns.filter((o) => o.active).length : undefined),
+    ...(groupCatalog ? { group_catalog: groupCatalog } : {}),
+    ...(groupOptIns ? { group_optins: groupOptIns } : {}),
+    group_packages_count: groupPackagesCount,
+    ...(groupPackages ? { group_packages: groupPackages } : {}),
     live_room_slug: raw.live_room_slug ?? live.room_slug,
     tip_menu_count:
       raw.tip_menu_count ??
@@ -1086,7 +1316,14 @@ export function normalizeCreatorCabinetDetail(
     personal_boundaries: asOptionalString(flat.personal_boundaries) ?? "",
     personal_practices: normalizeBookingPractices(flat.personal_practices) ?? [],
     personal_customs_count: asOptionalNumber(flat.personal_customs_count),
+    personal_customs_boundaries: asOptionalString(flat.personal_customs_boundaries) ?? "",
+    personal_templates: normalizeCustomsTemplates(flat.personal_templates) ?? [],
     group_optin: asOptionalBool(flat.group_optin),
+    group_optin_count: asOptionalNumber(flat.group_optin_count),
+    group_catalog: normalizeCustomsGroupCatalog(flat.group_catalog) ?? [],
+    group_optins: normalizeCustomsGroupOptIns(flat.group_optins) ?? [],
+    group_packages_count: asOptionalNumber(flat.group_packages_count),
+    group_packages: normalizeCustomsGroupPackages(flat.group_packages) ?? [],
     live_room_slug: asOptionalString(flat.live_room_slug),
     tip_menu_count: asOptionalNumber(flat.tip_menu_count),
     tip_menu: normalizeTipMenuItems(flat.tip_menu) ?? [],

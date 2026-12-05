@@ -64,6 +64,9 @@ const ALLOWED_MINIAPP_ACTIONS: ReadonlySet<string> = new Set([
   "creator.webcam.save_menu",
   "creator.booking.save_personal_menu",
   "creator.live.save_tip_menu",
+  "creator.customs.save_personal",
+  "creator.customs.save_group_optin",
+  "creator.customs.save_group_packages",
   "dispute.stop_auto",
   "support.reply_chat",
 ]);
