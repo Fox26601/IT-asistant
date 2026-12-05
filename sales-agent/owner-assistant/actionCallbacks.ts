@@ -65,6 +65,10 @@ const ACTION_DONE_RU: Record<string, string> = {
   "report.takedown": "🗑 Контент снят, жалоба закрыта",
   "creator.approve": "✅ Креатор активирован",
   "creator.disable": "⛔ Креатор отключён",
+  "creator.kyc_verify": "✅ KYC отмечен как подтверждённый",
+  "creator.kyc_remind": "✉️ Напоминание о верификации отправлено",
+  "creator.kyc_review": "🔎 KYC отмечен «на проверке»",
+  "creator.reject": "🚫 Заявка креатора отклонена",
 };
 
 const OBJECT_LABEL_RU: Record<string, string> = {
@@ -86,6 +90,10 @@ const ACTION_CONFIRM_RU: Record<string, string> = {
   "report.takedown": "⚠️ Снять контент и закрыть жалобу? Контент будет скрыт с сайта.",
   "creator.approve": "⚠️ Активировать креатора? Профиль станет публичным.",
   "creator.disable": "⚠️ Отключить креатора? Профиль пропадёт с сайта.",
+  "creator.kyc_verify": "⚠️ Отметить KYC как подтверждённый? После этого можно будет активировать.",
+  "creator.kyc_remind": "⚠️ Отправить креатору письмо-напоминание о верификации личности (kiniks SMTP)?",
+  "creator.kyc_review": "⚠️ Пометить KYC как «на проверке»?",
+  "creator.reject": "⚠️ Отклонить заявку креатора? Профиль пропадёт из очереди ожидания.",
 };
 
 export function buildConfirmKeyboard(confirmToken: string): InlineKeyboard {
@@ -375,8 +383,10 @@ export async function handleOwnerCallbackQuery(
       const base = stripStatusFooter(msgText);
       const summary = summarizeOutcome(execRes);
       const finalText = base ? `${base}\n\n${summary}` : summary;
+      const nextBtns = extractActionButtons(execRes.next_actions);
+      const nextKb = buildActionInlineKeyboard(nextBtns) ?? EMPTY_KEYBOARD;
       await safeAnswerCallback(ctx, { text: "Готово" });
-      await safeEditCard(ctx, finalText, EMPTY_KEYBOARD);
+      await safeEditCard(ctx, finalText, nextKb);
       return;
     }
   } catch (err) {

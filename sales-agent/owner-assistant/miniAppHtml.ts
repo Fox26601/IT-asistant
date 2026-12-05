@@ -750,38 +750,42 @@ export function renderOwnerMiniAppHtml(): string {
         const box = el("div", { class: "list-item" }, [
           el("div", { class: "row" }, [
             el("strong", { text: "@" + it.slug + (it.display_name ? " · " + it.display_name : "") }),
-            el("span", { class: "badge " + (it.kyc_verified ? "ok" : "danger"), text: it.kyc_verified ? "KYC OK" : "Нет KYC" }),
+            el("span", {
+              class: "badge " + (it.kyc_verified ? "ok" : it.kyc_under_review ? "warn" : "danger"),
+              text: it.kyc_verified ? "KYC OK" : it.kyc_under_review ? "На проверке" : "Нет KYC",
+            }),
           ]),
           it.owner ? el("div", { class: "muted", text: it.owner }) : null,
         ]);
         if (flags.assistant_enabled && cr.actions_enabled) {
+          const btns = el("div", { class: "row", style: "flex-wrap:wrap;gap:6px;margin-top:8px" });
+          const addBtn = (cls, label, action, confirm) => {
+            btns.appendChild(
+              el("button", {
+                class: "btn " + cls,
+                text: label,
+                onclick: async () => {
+                  try {
+                    await runAction({ action: action, object_type: "creator_profile", object_id: it.id }, confirm);
+                    await loadTabData("queue");
+                  } catch (e) { notifyAlert(e.message); }
+                },
+              })
+            );
+          };
           if (!it.enabled && it.kyc_verified) {
-            box.appendChild(
-              el("button", {
-                class: "btn success",
-                text: "Активировать",
-                onclick: async () => {
-                  try {
-                    await runAction({ action: "creator.approve", object_type: "creator_profile", object_id: it.id }, "Активировать креатора @" + it.slug + "?");
-                    await loadTabData("queue");
-                  } catch (e) { notifyAlert(e.message); }
-                },
-              })
-            );
+            addBtn("success", "Активировать", "creator.approve", "Активировать креатора @" + it.slug + "?");
+          } else if (!it.enabled && !it.kyc_verified) {
+            addBtn("success", "KYC подтверждён", "creator.kyc_verify", "Отметить KYC подтверждённым для @" + it.slug + "?");
+            if (!it.kyc_under_review) {
+              addBtn("", "На проверке", "creator.kyc_review", "Пометить KYC «на проверке» для @" + it.slug + "?");
+            }
+            addBtn("", "Напомнить", "creator.kyc_remind", "Отправить напоминание о верификации @" + it.slug + "?");
+            addBtn("danger", "Отклонить", "creator.reject", "Отклонить заявку @" + it.slug + "?");
           } else if (it.enabled) {
-            box.appendChild(
-              el("button", {
-                class: "btn danger",
-                text: "Отключить",
-                onclick: async () => {
-                  try {
-                    await runAction({ action: "creator.disable", object_type: "creator_profile", object_id: it.id }, "Отключить креатора @" + it.slug + "?");
-                    await loadTabData("queue");
-                  } catch (e) { notifyAlert(e.message); }
-                },
-              })
-            );
+            addBtn("danger", "Отключить", "creator.disable", "Отключить креатора @" + it.slug + "?");
           }
+          if (btns.childNodes.length) box.appendChild(btns);
         }
         cCard.appendChild(box);
       });

@@ -621,20 +621,25 @@ export function buildCreatorsView(opts: {
   const item = opts.list.items[page];
   const buttonsOn = opts.assistantEnabled && opts.list.actions_enabled;
 
+  let kycLine = "KYC: ❌ нет отметки";
+  if (item.kyc_verified) {
+    const at = safeIso(item.kyc_verified_at);
+    kycLine = `KYC: ✅ подтверждён${at ? ` (${escapeHtml(at)})` : ""}`;
+  } else if (item.kyc_under_review) {
+    const at = safeIso(item.kyc_under_review_at);
+    kycLine = `KYC: 🔎 на проверке${at ? ` (${escapeHtml(at)})` : ""}`;
+  }
   const lines = [
     `<b>🧑‍🎤 ${opts.state === "enabled" ? "Активные креаторы" : "Ждут активации"}: ${opts.list.total}</b> (${page + 1}/${opts.list.items.length})`,
     `@${htmlSafe(item.slug, 40)}${item.display_name ? ` · <b>${htmlSafe(item.display_name, 60)}</b>` : ""}`,
     `Статус: <code>${item.enabled ? "активен" : "ждёт активации"}</code> · v${Number(item.version) || 0}`,
-    `KYC: ${item.kyc_verified ? `✅ подтверждён${safeIso(item.kyc_verified_at) ? ` (${escapeHtml(safeIso(item.kyc_verified_at))})` : ""}` : "❌ нет отметки"}`,
+    kycLine,
   ];
   if (item.owner) lines.push(`Владелец: ${htmlSpoiler(item.owner, 60)}`);
   const at = safeIso(item.created_at);
   if (at) lines.push(`Создан: <code>${escapeHtml(at)}</code>`);
   if (item.approve_blocked === "kyc_required") {
-    lines.push(
-      "⛔ Активация недоступна: нет отметки KYC.",
-      `Админка: ${escapeHtml(adminLink(opts.adminBaseUrl, item.admin_path, "/admin?tab=creators"))}`
-    );
+    lines.push("⛔ Активация недоступна без KYC — используй кнопки ниже (в боте).");
   }
   if (!opts.assistantEnabled) {
     lines.push("", "<i>ℹ️ Управление кнопками выключено (OWNER_ASSISTANT_ENABLED=false).</i>");
@@ -646,11 +651,16 @@ export function buildCreatorsView(opts: {
     const btns = extractActionButtons(item.buttons);
     if (btns.length) {
       kb.row();
-      btns.forEach((btn) => {
+      btns.forEach((btn, idx) => {
         const style = actionButtonStyle(btn.action);
         kb.text(style ? { text: btn.label, style } : btn.label, btn.token);
+        if (idx % 2 === 1 && idx < btns.length - 1) kb.row();
       });
     }
+  }
+  const deep = adminLink(opts.adminBaseUrl, item.admin_path, "/admin?tab=creators");
+  if (deep.startsWith("http")) {
+    kb.row().url("🌐 В админке", deep);
   }
   kb.row().copyText("📋 ID креатора", item.id);
   addPaginationRow(kb, `ov:c:${stCode}`, page, opts.list.items.length, `ov:c:${stCode}:${page}`);

@@ -47,6 +47,10 @@ const ALLOWED_MINIAPP_ACTIONS: ReadonlySet<string> = new Set([
   "report.takedown",
   "creator.approve",
   "creator.disable",
+  "creator.kyc_verify",
+  "creator.kyc_remind",
+  "creator.kyc_review",
+  "creator.reject",
   "dispute.stop_auto",
   "support.reply_chat",
 ]);
@@ -111,7 +115,10 @@ function mapApiError(c: Context, err: unknown) {
           ? 429
           : err.kind === "auth"
             ? 403
-            : err.kind === "write_disabled" || err.kind === "disabled" || err.kind === "not_configured"
+            : err.kind === "write_disabled" ||
+                err.kind === "disabled" ||
+                err.kind === "not_configured" ||
+                err.kind === "mail_not_configured"
               ? 503
               : err.kind === "bad_request"
                 ? 400
@@ -121,7 +128,9 @@ function mapApiError(c: Context, err: unknown) {
                     err.kind === "already_submitted" ||
                     err.kind === "invalid_transition"
                   ? 409
-                  : 502;
+                  : err.kind === "mail_send_failed"
+                    ? 502
+                    : 502;
     return c.json({ ok: false, error: err.kind, message: ownerApiErrorText(err) }, status as 400);
   }
   console.warn("[miniApp]", redactSecrets(err));

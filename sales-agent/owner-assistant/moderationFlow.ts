@@ -119,36 +119,60 @@ export function reportKeyboard(
   return any ? kb : undefined;
 }
 
+function creatorKycLine(item: CreatorListItem): string {
+  if (item.kyc_verified) {
+    const at = safeIso(item.kyc_verified_at);
+    return `KYC: ✅ подтверждён${at ? ` (${at})` : ""}`;
+  }
+  if (item.kyc_under_review) {
+    const at = safeIso(item.kyc_under_review_at);
+    return `KYC: 🔎 на проверке${at ? ` (${at})` : ""}`;
+  }
+  return "KYC: ❌ нет отметки";
+}
+
 export function formatCreatorCard(item: CreatorListItem, adminBase?: string): string {
   const lines = [
     `🧑‍🎤 Креатор @${safeText(item.slug, 40)}${item.display_name ? ` · ${safeText(item.display_name, 60)}` : ""}`,
     `Статус: ${item.enabled ? "активен" : "ждёт активации"} · v${Number(item.version) || 0}`,
-    `KYC: ${item.kyc_verified ? `✅ подтверждён${safeIso(item.kyc_verified_at) ? ` (${safeIso(item.kyc_verified_at)})` : ""}` : "❌ нет отметки"}`,
+    creatorKycLine(item),
   ];
   if (item.owner) lines.push(`Владелец: ${safeText(item.owner, 60)}`);
   const at = safeIso(item.created_at);
   if (at) lines.push(`Создан: ${at}`);
   if (item.approve_blocked === "kyc_required") {
-    lines.push(
-      "⛔ Активация недоступна: нет отметки KYC.",
-      `Поставь отметку в админке: ${adminLink(adminBase, item.admin_path, "/admin?tab=creators")}`
-    );
+    lines.push("⛔ Активация недоступна без KYC — используй кнопки ниже (в боте).");
+  }
+  const deep = adminLink(adminBase, item.admin_path, "/admin?tab=creators");
+  if (deep.startsWith("http")) {
+    lines.push(`Админка (поиск): ${deep}`);
   }
   return lines.join("\n");
 }
 
 export function creatorKeyboard(
   item: CreatorListItem,
-  actionsEnabled: boolean
+  actionsEnabled: boolean,
+  adminBase?: string
 ): InlineKeyboard | undefined {
-  if (!actionsEnabled) return undefined;
   const kb = new InlineKeyboard();
-  const buttons = extractActionButtons(item.buttons);
-  buttons.forEach((btn) => {
-    const style = actionButtonStyle(btn.action);
-    kb.text(style ? { text: btn.label, style } : btn.label, btn.token);
-  });
-  return buttons.length ? kb : undefined;
+  let any = false;
+  if (actionsEnabled) {
+    const buttons = extractActionButtons(item.buttons);
+    buttons.forEach((btn, idx) => {
+      const style = actionButtonStyle(btn.action);
+      kb.text(style ? { text: btn.label, style } : btn.label, btn.token);
+      any = true;
+      if (idx % 2 === 1 && idx < buttons.length - 1) kb.row();
+    });
+  }
+  const deep = adminLink(adminBase, item.admin_path, "/admin?tab=creators");
+  if (deep.startsWith("http")) {
+    if (any) kb.row();
+    kb.url("🌐 В админке", deep);
+    any = true;
+  }
+  return any ? kb : undefined;
 }
 
 async function rateLimited(ownerId: string, deps: OwnerModerationDeps): Promise<boolean> {
