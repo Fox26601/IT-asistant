@@ -877,15 +877,73 @@ export type CreatorCabinetDetail = {
   payout_wallet_masked?: string;
   payout_network?: string;
   payout_has_extra_id?: boolean;
-  earnings?: {
-    unpaid_minor?: number;
-    currency?: string;
-    recent_count?: number;
-  };
+  /** Read-only earnings summary (S8) — HF P5 contract. */
+  earnings?: CreatorEarningsSummary;
+  /** P5 deep-link helpers (admin + hub section ids). */
+  deep_links?: CreatorDeepLinks;
   /** true when body came from HF detail endpoint; false for list-field fallback. */
   detail_available: boolean;
   source: "hf" | "list_fallback";
   actions_enabled: boolean;
+};
+
+/** Ledger rollup row from HF GET detail `earnings.balances[]`. */
+export type CreatorEarningsBalance = {
+  currency: string;
+  accrued_minor: number;
+  paid_out_minor: number;
+  payable_minor: number;
+};
+
+/** Accrual / payout ledger line (`earnings.recent` / `payouts_recent`). */
+export type CreatorEarningsLine = {
+  id: string;
+  entry_type: string;
+  amount_minor: number;
+  currency: string;
+  created_at: string;
+  label?: string;
+};
+
+/** HF P5 `creator.earnings` (arrays never null when object present). */
+export type CreatorEarningsSummary = {
+  balances: CreatorEarningsBalance[];
+  recent: CreatorEarningsLine[];
+  payouts_recent: CreatorEarningsLine[];
+  unpaid_minor: number;
+  currency?: string;
+  recent_count: number;
+  needs_payout_wallet: boolean;
+};
+
+export const DEFAULT_HUB_SECTIONS: CreatorHubSections = {
+  overview: "overview",
+  profile: "profile",
+  media: "media",
+  booking: "booking",
+  customs: "customs",
+  live: "live",
+  wallet: "wallet",
+  earnings: "earnings",
+};
+
+export type CreatorHubSections = {
+  overview: string;
+  profile: string;
+  media: string;
+  booking: string;
+  customs: string;
+  live: string;
+  wallet: string;
+  earnings: string;
+};
+
+/** HF P5 `creator.deep_links`. */
+export type CreatorDeepLinks = {
+  admin: string;
+  catalog_admin: string;
+  collaboration_admin: string;
+  hub_sections: CreatorHubSections;
 };
 
 function asOptionalString(v: unknown): string | undefined {
@@ -1123,6 +1181,123 @@ export function normalizeCustomsGroupPackages(
   return out;
 }
 
+/** Normalize HF earnings.balances[] (empty array when missing/invalid). */
+export function normalizeEarningsBalances(raw: unknown): CreatorEarningsBalance[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CreatorEarningsBalance[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const o = item as Record<string, unknown>;
+    const currency = asOptionalString(o.currency) ?? "USD";
+    out.push({
+      currency,
+      accrued_minor: asOptionalNumber(o.accrued_minor) ?? 0,
+      paid_out_minor: asOptionalNumber(o.paid_out_minor) ?? 0,
+      payable_minor: asOptionalNumber(o.payable_minor) ?? 0,
+    });
+  }
+  return out;
+}
+
+/** Normalize HF earnings.recent / payouts_recent lines (contract fields only). */
+export function normalizeEarningsLines(raw: unknown): CreatorEarningsLine[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CreatorEarningsLine[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const o = item as Record<string, unknown>;
+    const id = asOptionalString(o.id) ?? "";
+    const entryType = asOptionalString(o.entry_type) ?? "";
+    const amount = asOptionalNumber(o.amount_minor) ?? 0;
+    const currency = asOptionalString(o.currency) ?? "USD";
+    const createdAt = asOptionalString(o.created_at) ?? "";
+    if (!id && !entryType && !createdAt && amount === 0) continue;
+    out.push({
+      id,
+      entry_type: entryType,
+      amount_minor: amount,
+      currency,
+      created_at: createdAt,
+      ...(asOptionalString(o.label) ? { label: asOptionalString(o.label) } : {}),
+    });
+  }
+  return out;
+}
+
+/** Largest payable across balances (HF unpaid_minor semantics). */
+function highlightPayable(balances: CreatorEarningsBalance[]): {
+  unpaid_minor: number;
+  currency?: string;
+} {
+  let unpaid = 0;
+  let currency: string | undefined;
+  for (const b of balances) {
+    const p = Number(b.payable_minor) || 0;
+    if (p > unpaid) {
+      unpaid = p;
+      currency = b.currency;
+    }
+  }
+  return { unpaid_minor: unpaid, currency };
+}
+
+/**
+ * Flatten nested HF earnings into Mini App summary.
+ * Prefer top-level unpaid_minor / currency / recent_count / needs_payout_wallet.
+ */
+export function normalizeEarningsSummary(raw: unknown): CreatorEarningsSummary | undefined {
+  const rec = asRecord(raw);
+  if (!rec) return undefined;
+  const balances = normalizeEarningsBalances(rec.balances);
+  const recent = normalizeEarningsLines(rec.recent);
+  const payoutsRecent = normalizeEarningsLines(rec.payouts_recent);
+  const highlight = highlightPayable(balances);
+  const unpaid = asOptionalNumber(rec.unpaid_minor) ?? highlight.unpaid_minor;
+  const currency = asOptionalString(rec.currency) ?? highlight.currency;
+  const recentCount = asOptionalNumber(rec.recent_count) ?? recent.length;
+  const needsWallet =
+    asOptionalBool(rec.needs_payout_wallet) ?? false;
+  return {
+    balances,
+    recent,
+    payouts_recent: payoutsRecent,
+    unpaid_minor: unpaid,
+    ...(currency ? { currency } : {}),
+    recent_count: recentCount,
+    needs_payout_wallet: needsWallet,
+  };
+}
+
+/** Normalize HF `deep_links` (fall back to admin_path + default hub_sections). */
+export function normalizeCreatorDeepLinks(
+  raw: unknown,
+  adminPath?: string
+): CreatorDeepLinks | undefined {
+  const rec = asRecord(raw);
+  const admin =
+    asOptionalString(rec?.admin) ??
+    asOptionalString(adminPath) ??
+    "";
+  if (!rec && !admin) return undefined;
+  const hubRaw = asRecord(rec?.hub_sections) ?? {};
+  const hub_sections = {
+    overview: asOptionalString(hubRaw.overview) ?? DEFAULT_HUB_SECTIONS.overview,
+    profile: asOptionalString(hubRaw.profile) ?? DEFAULT_HUB_SECTIONS.profile,
+    media: asOptionalString(hubRaw.media) ?? DEFAULT_HUB_SECTIONS.media,
+    booking: asOptionalString(hubRaw.booking) ?? DEFAULT_HUB_SECTIONS.booking,
+    customs: asOptionalString(hubRaw.customs) ?? DEFAULT_HUB_SECTIONS.customs,
+    live: asOptionalString(hubRaw.live) ?? DEFAULT_HUB_SECTIONS.live,
+    wallet: asOptionalString(hubRaw.wallet) ?? DEFAULT_HUB_SECTIONS.wallet,
+    earnings: asOptionalString(hubRaw.earnings) ?? DEFAULT_HUB_SECTIONS.earnings,
+  };
+  return {
+    admin: admin || asOptionalString(rec?.admin) || "",
+    catalog_admin: asOptionalString(rec?.catalog_admin) ?? admin,
+    collaboration_admin: asOptionalString(rec?.collaboration_admin) ?? admin,
+    hub_sections,
+  };
+}
+
 /**
  * HF GET detail nests profile/media/webcam/live/customs/wallet.
  * Mini App + tests use a flat cabinet DTO; flatten nested blocks when present.
@@ -1136,19 +1311,9 @@ export function flattenCreatorCabinetRaw(
   const live = asRecord(raw.live) ?? {};
   const customs = asRecord(raw.customs) ?? {};
   const wallet = asRecord(raw.wallet) ?? {};
-  const earningsNested = asRecord(raw.earnings);
-  const balances = Array.isArray(earningsNested?.balances) ? earningsNested!.balances : undefined;
-  let earningsFlat = earningsNested;
-  if (balances && balances.length && earningsNested && earningsNested.unpaid_minor == null) {
-    const first = asRecord(balances[0]);
-    if (first) {
-      earningsFlat = {
-        unpaid_minor: first.payable_minor ?? first.accrued_minor,
-        currency: first.currency,
-        recent_count: balances.length,
-      };
-    }
-  }
+  const earningsFlat = normalizeEarningsSummary(raw.earnings);
+  const adminPath = asOptionalString(raw.admin_path);
+  const deepLinks = normalizeCreatorDeepLinks(raw.deep_links, adminPath);
   const groupOptInCount = asOptionalNumber(
     customs.group_optin_active ?? customs.group_optin_count ?? customs.optin_active
   );
@@ -1277,6 +1442,7 @@ export function flattenCreatorCabinetRaw(
       asOptionalBool(wallet.has_extra_id) ??
       asOptionalBool(wallet.has_extra),
     ...(earningsFlat ? { earnings: earningsFlat } : {}),
+    ...(deepLinks ? { deep_links: deepLinks } : {}),
   };
 }
 
@@ -1326,10 +1492,6 @@ export function normalizeCreatorCabinetDetail(
   opts: { actionsEnabled?: boolean; source?: "hf" | "list_fallback" } = {}
 ): CreatorCabinetDetail {
   const flat = flattenCreatorCabinetRaw(raw as Record<string, unknown>);
-  const earningsRaw =
-    flat.earnings && typeof flat.earnings === "object" && !Array.isArray(flat.earnings)
-      ? (flat.earnings as Record<string, unknown>)
-      : undefined;
   return {
     id: String(flat.id ?? ""),
     slug: String(flat.slug ?? ""),
@@ -1391,13 +1553,11 @@ export function normalizeCreatorCabinetDetail(
     payout_wallet_masked: asOptionalString(flat.payout_wallet_masked),
     payout_network: asOptionalString(flat.payout_network),
     payout_has_extra_id: asOptionalBool(flat.payout_has_extra_id),
-    earnings: earningsRaw
-      ? {
-          unpaid_minor: asOptionalNumber(earningsRaw.unpaid_minor),
-          currency: asOptionalString(earningsRaw.currency),
-          recent_count: asOptionalNumber(earningsRaw.recent_count),
-        }
-      : undefined,
+    earnings: normalizeEarningsSummary(flat.earnings),
+    deep_links: normalizeCreatorDeepLinks(
+      flat.deep_links,
+      asOptionalString(flat.admin_path)
+    ),
     detail_available: opts.source === "list_fallback" ? false : true,
     source: opts.source ?? "hf",
     actions_enabled: opts.actionsEnabled === true || flat.actions_enabled === true,

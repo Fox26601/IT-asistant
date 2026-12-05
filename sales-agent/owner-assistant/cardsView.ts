@@ -149,6 +149,19 @@ function maybeWebAppRow(kb: InlineKeyboard, publicBaseUrl: string, label: string
   kb.row().webApp({ text: label, style: "primary" }, url);
 }
 
+/**
+ * Bot deep-links into Hub sections (UX §2.C / HF deep_links.hub_sections).
+ * Section ids match DEFAULT_HUB_SECTIONS / HF contract — do not invent.
+ */
+const CREATOR_HUB_SECTION_LINKS: ReadonlyArray<{ section: string; label: string }> = [
+  { section: "profile", label: "Профиль" },
+  { section: "booking", label: "Бронь" },
+  { section: "customs", label: "Кастомы" },
+  { section: "live", label: "Лайв" },
+  { section: "wallet", label: "Кошелёк" },
+  { section: "earnings", label: "Доход" },
+];
+
 function maybeCreatorHubButtons(
   kb: InlineKeyboard,
   publicBaseUrl: string,
@@ -161,6 +174,20 @@ function maybeCreatorHubButtons(
   kb.row();
   if (hubUrl) kb.webApp({ text: "📂 Карточка", style: "primary" }, hubUrl);
   if (hasAdmin) kb.url("🌐 В админке", adminDeepLink);
+  if (!hubUrl) return;
+  // Section chips as web_app deep-links (?creator=&section=).
+  let placed = 0;
+  for (const link of CREATOR_HUB_SECTION_LINKS) {
+    const url = resolveMiniAppUrl(publicBaseUrl, {
+      tab: "queue",
+      creator: creatorId,
+      section: link.section,
+    });
+    if (!url) continue;
+    if (placed % 3 === 0) kb.row();
+    kb.webApp(link.label, url);
+    placed += 1;
+  }
 }
 
 function addPaginationRow(
