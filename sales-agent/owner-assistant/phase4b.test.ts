@@ -74,8 +74,15 @@ const CREATORS_PENDING: CreatorList = {
       version: 1,
       kyc_verified: false,
       created_at: "2026-12-03T09:00:00Z",
-      admin_path: "/admin?tab=creators",
+      admin_path: "/admin?tab=creators&creator_search=bob#admin-creator-11111111-1111-1111-1111-111111111111",
       approve_blocked: "kyc_required",
+      owner: "b***@example.com",
+      buttons: [
+        { label: "✅ KYC подтверждён", token: "oa:kyc_verify_tok_00000000001", action: "creator.kyc_verify" },
+        { label: "🔎 На проверке", token: "oa:kyc_review_tok_00000000001", action: "creator.kyc_review" },
+        { label: "✉️ Напомнить", token: "oa:kyc_remind_tok_00000000001", action: "creator.kyc_remind" },
+        { label: "🚫 Отклонить", token: "oa:kyc_reject_tok_00000000001", action: "creator.reject" },
+      ],
     },
     {
       id: "7b1c2d3e-aaaa-4bbb-8ccc-0123456789ee",
@@ -182,6 +189,19 @@ function harness(opts: Opts = {}) {
           preview: { summary: "@carol (Carol) | kyc: verified" },
         };
       }
+      if (tok.startsWith("oa:kyc_verify_tok")) {
+        return {
+          ok: true,
+          executed: false,
+          needs_confirm: true,
+          confirm_token: "oa:kyc_verify_confirm_tok_01",
+          action: "creator.kyc_verify",
+          object_type: "creator_profile",
+          object_id: CREATOR_ID,
+          expected_status: "disabled",
+          preview: { summary: "@bob (Bob) | kyc: missing" },
+        };
+      }
       throw new Error(`unexpected token ${tok}`);
     },
     execute: async (id, tok, idem) => {
@@ -189,6 +209,18 @@ function harness(opts: Opts = {}) {
       if (opts.executeError) throw opts.executeError;
       if (tok.startsWith("oa:takedown_confirm")) {
         return { ok: true, executed: true, action: "report.takedown", object_type: "content_report", object_id: REPORT_ID, status: "takedown", version: 2 };
+      }
+      if (tok.startsWith("oa:kyc_verify_confirm")) {
+        return {
+          ok: true,
+          executed: true,
+          action: "creator.kyc_verify",
+          object_type: "creator_profile",
+          object_id: CREATOR_ID,
+          status: "disabled",
+          version: 2,
+          next_actions: [{ label: "✅ Активировать", token: "oa:approve_tok_0000000001", action: "creator.approve" }],
+        };
       }
       return { ok: true, executed: true, action: "creator.approve", object_type: "creator_profile", object_id: CREATOR_ID, status: "enabled", version: 2 };
     },
@@ -443,7 +475,7 @@ test("/takedown command needs id and reason, then goes through the same 2-step",
   assert.equal(confirm.reply_markup.inline_keyboard[0][0].callback_data, "oa2:oa:takedown_confirm_tok_0001");
 });
 
-test("/creators lists pending creators in a paginated card; approve is blocked without KYC and offered with it", async () => {
+test("/creators lists pending creators in a paginated card; KYC actions without mark, approve after KYC", async () => {
   const h = harness();
   await h.cmd(OWNER_ID, "/creators");
   assert.deepEqual(h.calls, [`creators:${OWNER_ID}:pending:10`]);
@@ -452,10 +484,14 @@ test("/creators lists pending creators in a paginated card; approve is blocked w
   const bob = msgs[0].payload;
   assert.ok(bob.text.includes("(1/2)"));
   assert.ok(bob.text.includes("KYC: ❌"));
-  assert.ok(bob.text.includes("Активация недоступна: нет отметки KYC"));
-  assert.ok(bob.text.includes("https://site.example.com/admin?tab=creators"));
-  const bobCbs = bob.reply_markup.inline_keyboard.flat().map((b: any) => b.callback_data).filter(Boolean);
-  assert.ok(!bobCbs.some((d: string) => d.startsWith("oa:")));
+  assert.ok(bob.text.includes("Активация недоступна без KYC"));
+  assert.ok(bob.text.includes("b***@example.com") || bob.text.includes("tg-spoiler"));
+  const bobRow = bob.reply_markup.inline_keyboard.flat();
+  const bobCbs = bobRow.map((b: any) => b.callback_data).filter(Boolean);
+  assert.ok(bobCbs.includes("oa:kyc_verify_tok_00000000001"));
+  assert.ok(bobCbs.includes("oa:kyc_reject_tok_00000000001"));
+  assert.ok(!bobCbs.includes("oa:approve_tok_0000000001"));
+  assert.ok(bobRow.some((b: any) => typeof b.url === "string" && b.url.includes("/admin?tab=creators&creator_search=bob")));
 
   h.apiCalls.length = 0;
   await h.cb(OWNER_ID, "ov:c:p:1");
@@ -477,6 +513,22 @@ test("/creators active shows disable buttons and rejects unknown arguments", asy
   assert.ok(sends(bad)[0].payload.text.includes("Использование"));
 });
 
+test("creator.kyc_verify confirm shows Activate follow-up button", async () => {
+  const h = harness();
+  await h.cb(OWNER_ID, "oa:kyc_verify_tok_00000000001");
+  const prompt = h.apiCalls.find((c) => c.method === "editMessageText");
+  assert.ok(prompt?.payload.text.includes("Отметить KYC как подтверждённый"));
+  assert.equal(prompt?.payload.reply_markup.inline_keyboard[0][0].callback_data, "oa2:oa:kyc_verify_confirm_tok_01");
+
+  h.apiCalls.length = 0;
+  await h.cb(OWNER_ID, "oa2:oa:kyc_verify_confirm_tok_01");
+  const done = h.apiCalls.find((c) => c.method === "editMessageText");
+  assert.ok(done?.payload.text.includes("KYC отмечен как подтверждённый"));
+  assert.ok(
+    done?.payload.reply_markup.inline_keyboard.flat().some((b: any) => b.callback_data === "oa:approve_tok_0000000001")
+  );
+});
+
 test("creator.approve goes through 2-step confirm and reports done", async () => {
   const h = harness();
   await h.cb(OWNER_ID, "oa:approve_tok_0000000001");
@@ -492,7 +544,7 @@ test("creator.approve goes through 2-step confirm and reports done", async () =>
   assert.ok(done?.payload.text.includes("Креатор активирован"));
 });
 
-test("kyc_required from the site is shown as a clear alert and nothing is marked done", async () => {
+test("kyc_required from the site is shown as a clear in-bot alert", async () => {
   const h = harness({ executeError: new OwnerApiError("kyc_required", 409, "kyc_required") });
   await h.cb(OWNER_ID, "oa2:oa:approve_confirm_tok_001");
   const alert = h.apiCalls.find((c) => c.method === "answerCallbackQuery");

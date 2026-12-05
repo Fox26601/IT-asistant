@@ -13,6 +13,8 @@ export type OwnerApiErrorKind =
   | "state_conflict"
   | "invalid_transition"
   | "kyc_required"
+  | "mail_not_configured"
+  | "mail_send_failed"
   | "token_expired"
   | "bad_request"
   | "upstream";
@@ -186,6 +188,7 @@ export type ExecuteActionResult = {
   status: string;
   version: number;
   preview?: Record<string, unknown>;
+  next_actions?: ActionButton[];
 };
 
 export type AuditEntry = {
@@ -245,7 +248,11 @@ async function mapHttpError(res: Response): Promise<OwnerApiError> {
   if (res.status === 429) return new OwnerApiError("rate_limited", res.status, code);
   if (res.status === 503) {
     if (code === "write_disabled") return new OwnerApiError("write_disabled", res.status, code);
+    if (code === "mail_not_configured") return new OwnerApiError("mail_not_configured", res.status, code);
     return new OwnerApiError("disabled", res.status, code);
+  }
+  if (res.status === 502 && code === "mail_send_failed") {
+    return new OwnerApiError("mail_send_failed", res.status, code);
   }
   return new OwnerApiError("upstream", res.status, code);
 }
@@ -721,6 +728,9 @@ export type CreatorListItem = {
   version: number;
   kyc_verified: boolean;
   kyc_verified_at?: string;
+  kyc_under_review?: boolean;
+  kyc_under_review_at?: string;
+  kyc_reminded_at?: string;
   owner?: string;
   created_at: string;
   admin_path?: string;
@@ -814,7 +824,11 @@ export function ownerApiErrorText(err: unknown): string {
     case "invalid_transition":
       return "Это действие недоступно для текущего статуса.";
     case "kyc_required":
-      return "Креатора нельзя активировать: нет отметки KYC. Поставь отметку в админке и повтори.";
+      return "Креатора нельзя активировать: нет отметки KYC. Нажми «KYC подтверждён» в карточке и повтори.";
+    case "mail_not_configured":
+      return "Почта сайта не настроена (USER_EMAIL_SMTP_ENABLED / SMTP). Напоминание отправить нельзя.";
+    case "mail_send_failed":
+      return "Не удалось отправить письмо-напоминание. Проверь SMTP и повтори.";
     case "token_expired":
       return "Срок действия кнопки истёк. Запроси актуальный список заново.";
     case "bad_request":

@@ -317,7 +317,8 @@ export function actionButtonStyle(action: string): "success" | "danger" | "prima
     a.includes("stop") ||
     a.includes("disable") ||
     a.includes("takedown") ||
-    a.includes("dismiss")
+    a.includes("dismiss") ||
+    a.includes("reject")
   ) {
     return "danger";
   }
@@ -327,7 +328,8 @@ export function actionButtonStyle(action: string): "success" | "danger" | "prima
     a.includes("fulfill") ||
     a.includes("approve") ||
     a.includes("resolve") ||
-    a.includes("shipped")
+    a.includes("shipped") ||
+    a.includes("kyc_verify")
   ) {
     return "success";
   }
