@@ -43,6 +43,14 @@ import {
   type SupportSummary,
   type SupportThreadDetail,
 } from "./ownerApi.js";
+import {
+  MEDIA_HANDOFF_CB,
+  clearMediaHandoff,
+  getMediaHandoff,
+  mediaHandoffKindLabel,
+  startMediaHandoff,
+  type MediaHandoffKind,
+} from "./mediaHandoff.js";
 
 const CREATOR_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
@@ -67,6 +75,14 @@ const ALLOWED_MINIAPP_ACTIONS: ReadonlySet<string> = new Set([
   "creator.customs.save_personal",
   "creator.customs.save_group_optin",
   "creator.customs.save_group_packages",
+  "creator.profile.set_slug",
+  "creator.card.set_enabled",
+  "creator.payout.set_wallet",
+  "creator.live.save_admission",
+  "creator.media.set_avatar",
+  "creator.media.set_banner",
+  "creator.media.clear_banner",
+  "creator.media.set_card_pool",
   "dispute.stop_auto",
   "support.reply_chat",
 ]);
@@ -378,12 +394,20 @@ export function mountMiniAppRoutes(app: Hono, overrides: Partial<MiniAppDeps> = 
     if (!auth.ok) return auth.res;
     const creatorId = c.req.param("id");
     const kind = c.req.param("kind");
-    if (!CREATOR_ID_RE.test(creatorId) || (kind !== "avatar" && kind !== "banner")) {
+    const poolIdx = Number(c.req.query("i"));
+    const kindOk =
+      kind === "avatar" ||
+      kind === "banner" ||
+      (kind === "pool" && Number.isInteger(poolIdx) && poolIdx >= 0 && poolIdx < 5);
+    if (!CREATOR_ID_RE.test(creatorId) || !kindOk) {
       return c.json({ ok: false, error: "bad_request", message: "Некорректный медиа-запрос." }, 400);
     }
     try {
       const creator = await resolveCreatorDetail(auth.deps, auth.ownerId, creatorId);
-      const rawUrl = kind === "avatar" ? creator.avatar_url : creator.banner_url;
+      let rawUrl: string | undefined;
+      if (kind === "avatar") rawUrl = creator.avatar_url;
+      else if (kind === "banner") rawUrl = creator.banner_url;
+      else rawUrl = creator.card_images?.[poolIdx]?.url;
       const checked = validateCreatorMediaUrl(rawUrl, auth.deps.siteBaseUrl);
       if (!checked.ok) {
         return c.json({ ok: false, error: "not_found", message: "Превью недоступно." }, 404);
@@ -404,6 +428,112 @@ export function mountMiniAppRoutes(app: Hono, overrides: Partial<MiniAppDeps> = 
     } catch (err) {
       return mapApiError(c, err);
     }
+  });
+
+  app.post("/webapp/api/creators/:id/media/handoff", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    if (!auth.deps.assistantEnabled) {
+      return c.json(
+        {
+          ok: false,
+          error: "assistant_disabled",
+          message: "Режим управления выключен (OWNER_ASSISTANT_ENABLED=false).",
+        },
+        403
+      );
+    }
+    const creatorId = c.req.param("id");
+    if (!CREATOR_ID_RE.test(creatorId)) {
+      return c.json({ ok: false, error: "bad_request", message: "Некорректный креатор." }, 400);
+    }
+    let body: { kind?: string; expected_version?: number } = {};
+    try {
+      body = (await c.req.json()) as typeof body;
+    } catch {
+      return c.json({ ok: false, error: "bad_request", message: "Некорректный JSON." }, 400);
+    }
+    const kindRaw = typeof body.kind === "string" ? body.kind.trim() : "";
+    const kind: MediaHandoffKind | null =
+      kindRaw === "banner" || kindRaw === "avatar" || kindRaw === "card_pool" ? kindRaw : null;
+    if (!kind) {
+      return c.json({ ok: false, error: "bad_request", message: "Укажи kind: card_pool | banner | avatar." }, 400);
+    }
+    try {
+      const creator = await resolveCreatorDetail(auth.deps, auth.ownerId, creatorId);
+      const session = startMediaHandoff({
+        ownerId: auth.ownerId,
+        creatorId: creator.id || creatorId,
+        slug: creator.slug || "creator",
+        kind,
+        expectedVersion:
+          typeof body.expected_version === "number"
+            ? body.expected_version
+            : Number(creator.version) || 0,
+        adminPath: creator.admin_path,
+      });
+      const label = mediaHandoffKindLabel(kind);
+      const text = [
+        `🖼 Загрузка ${label} для @${session.slug}`,
+        "Пришли одно фото в этот чат.",
+        "Или открой админку для выбора из каталога.",
+      ].join("\n");
+      const keyboard: {
+        inline_keyboard: Array<Array<{ text: string; url?: string; callback_data?: string }>>;
+      } = { inline_keyboard: [[{ text: "Отмена загрузки", callback_data: MEDIA_HANDOFF_CB.cancel }]] };
+      if (creator.admin_path) {
+        const base = (auth.deps.siteBaseUrl || "").replace(/\/+$/, "");
+        const adminUrl = creator.admin_path.startsWith("http")
+          ? creator.admin_path
+          : base
+            ? `${base}${creator.admin_path}`
+            : "";
+        if (adminUrl.startsWith("http")) {
+          keyboard.inline_keyboard[0].unshift({ text: "🌐 В админке", url: adminUrl });
+        }
+      }
+      try {
+        await fetch(`https://api.telegram.org/bot${auth.deps.botToken}/sendMessage`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            chat_id: auth.ownerId,
+            text,
+            reply_markup: keyboard,
+          }),
+          signal: AbortSignal.timeout(8_000),
+        });
+      } catch (err) {
+        console.warn("[miniApp] handoff notify failed", redactSecrets(err));
+      }
+      return c.json({
+        ok: true,
+        handoff: {
+          kind: session.kind,
+          slug: session.slug,
+          creator_id: session.creatorId,
+          expires_at_ms: session.expiresAtMs,
+        },
+        message: `Пришли фото для @${session.slug} в чат с ботом.`,
+      });
+    } catch (err) {
+      return mapApiError(c, err);
+    }
+  });
+
+  app.delete("/webapp/api/creators/:id/media/handoff", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    const creatorId = c.req.param("id");
+    if (!CREATOR_ID_RE.test(creatorId)) {
+      return c.json({ ok: false, error: "bad_request", message: "Некорректный креатор." }, 400);
+    }
+    const active = getMediaHandoff(auth.ownerId);
+    if (active && active.creatorId !== creatorId) {
+      return c.json({ ok: false, error: "bad_request", message: "Активна загрузка другого креатора." }, 400);
+    }
+    clearMediaHandoff(auth.ownerId);
+    return c.json({ ok: true, cancelled: true });
   });
 
   app.get("/webapp/api/support", async (c) => {

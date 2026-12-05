@@ -101,6 +101,10 @@ import {
   handleSupportCommand,
   type OwnerSupportDeps,
 } from "../owner-assistant/supportFlow.js";
+import {
+  handleMediaHandoffCallback,
+  handleMediaHandoffPhoto,
+} from "../owner-assistant/mediaHandoffFlow.js";
 
 /** Read-only data sources behind the owner commands; replaced in tests. */
 export type OwnerReads = {
@@ -213,6 +217,11 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
       }
     };
 
+  const mediaHandoffDeps = {
+    botToken: deps.token ?? config.telegramToken,
+    assistantEnabled: writes.assistantEnabled,
+  };
+
   /** True when the message was handled for the owner (notice or dialogue) and the buyer dialogue must not run. */
   const ownerHandled = async (ctx: Context, text?: string): Promise<boolean> => {
     const owner = isOwnerSender(ctx);
@@ -224,8 +233,13 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
     });
     if (route === "client") return false;
     if (route === "owner_dialogue") {
-      if (text === undefined) await ctx.reply(DIALOGUE_DISABLED_MEDIA_NOTICE);
-      else await handleOwnerDialogue(ctx, text, dialogue);
+      if (text === undefined) {
+        if (await handleMediaHandoffPhoto(ctx, ownerAllowlist, mediaHandoffDeps)) return true;
+        await ctx.reply(DIALOGUE_DISABLED_MEDIA_NOTICE);
+      } else await handleOwnerDialogue(ctx, text, dialogue);
+      return true;
+    }
+    if (text === undefined && (await handleMediaHandoffPhoto(ctx, ownerAllowlist, mediaHandoffDeps))) {
       return true;
     }
     await ctx.reply(OWNER_TEXT_NOTICE);
@@ -457,6 +471,7 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
   });
 
   bot.on("callback_query:data", async (ctx) => {
+    if (await handleMediaHandoffCallback(ctx, ownerAllowlist, mediaHandoffDeps)) return;
     if (await handleOwnerCardCallback(ctx, ownerAllowlist, cards)) return;
     if (await handleModerationCallback(ctx, ownerAllowlist, moderation)) return;
     if (await handleMailCallback(ctx, ownerAllowlist, mail)) return;
