@@ -1898,19 +1898,124 @@ export function renderOwnerMiniAppHtml(): string {
     });
   }
 
-  function attachAuthedThumb(img, kind, creatorId, directUrl, poolIndex) {
-    if (directUrl && new RegExp("^https?://", "i").test(directUrl)) {
-      img.src = directUrl;
-      return;
-    }
-    img.alt = kind;
+  function absSiteMediaUrl(raw) {
+    const u = String(raw || "").trim();
+    if (!u) return "";
+    if (/^https?:\\/\\//i.test(u)) return u;
+    if (u.charAt(0) !== "/") return "";
+    const base = ((state.boot && state.boot.site_base) || "").replace(new RegExp("/+$"), "");
+    return base ? base + u : "";
+  }
+
+  function showThumbUnavailable(img) {
+    try {
+      img.replaceWith(el("div", { class: "muted", text: "Превью недоступно" }));
+    } catch {}
+  }
+
+  function loadThumbViaProxy(img, kind, creatorId, poolIndex) {
     const q = kind === "pool" && poolIndex != null ? "?i=" + encodeURIComponent(String(poolIndex)) : "";
     fetch("/webapp/api/creators/" + encodeURIComponent(creatorId) + "/media/" + kind + q, {
       headers: { "X-Telegram-Init-Data": initData },
     })
-      .then((res) => (res.ok ? res.blob() : Promise.reject()))
-      .then((blob) => { img.src = URL.createObjectURL(blob); })
-      .catch(() => { img.replaceWith(el("div", { class: "muted", text: "Превью недоступно" })); });
+      .then((res) => (res.ok ? res.blob() : Promise.reject(new Error("proxy"))))
+      .then((blob) => {
+        if (!blob || !(blob.type || "").startsWith("image/")) throw new Error("not_image");
+        img.src = URL.createObjectURL(blob);
+      })
+      .catch(() => showThumbUnavailable(img));
+  }
+
+  function attachAuthedThumb(img, kind, creatorId, directUrl, poolIndex) {
+    img.alt = kind || "photo";
+    const abs = absSiteMediaUrl(directUrl);
+    if (abs) {
+      img.onerror = () => {
+        img.onerror = null;
+        loadThumbViaProxy(img, kind, creatorId, poolIndex);
+      };
+      img.src = abs;
+      return;
+    }
+    loadThumbViaProxy(img, kind, creatorId, poolIndex);
+  }
+
+  function isHeicLikeFile(file) {
+    if (!file) return false;
+    const name = String(file.name || "").toLowerCase();
+    const type = String(file.type || "").toLowerCase();
+    if (/image\\/(heic|heif)/i.test(type)) return true;
+    if (/\\.heic$|\\.heif$/i.test(name)) return true;
+    return false;
+  }
+
+  /** Decode via <img>/canvas → JPEG File for upload + local thumb (iPhone HEIC / odd types). */
+  function rasterizeImageFileToJpeg(file, maxEdge) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const edge = Math.max(1, Number(maxEdge) || 1600);
+          let w = img.naturalWidth || img.width || 0;
+          let h = img.naturalHeight || img.height || 0;
+          if (!w || !h) {
+            reject(new Error("decode"));
+            return;
+          }
+          const scale = Math.min(1, edge / Math.max(w, h));
+          w = Math.max(1, Math.round(w * scale));
+          h = Math.max(1, Math.round(h * scale));
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) {
+            reject(new Error("canvas"));
+            return;
+          }
+          ctx.drawImage(img, 0, 0, w, h);
+          canvas.toBlob(
+            (blob) => {
+              URL.revokeObjectURL(url);
+              if (!blob) {
+                reject(new Error("jpeg"));
+                return;
+              }
+              const outName = String(file.name || "photo").replace(/\\.\\w+$/, "") + ".jpg";
+              resolve(new File([blob], outName, { type: "image/jpeg" }));
+            },
+            "image/jpeg",
+            0.88
+          );
+        } catch (err) {
+          URL.revokeObjectURL(url);
+          reject(err);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error("decode"));
+      };
+      img.src = url;
+    });
+  }
+
+  async function prepareMediaUploadFile(file) {
+    const type = String(file.type || "").toLowerCase();
+    const okType = !type || /^image\\/(jpeg|png|webp|gif)$/i.test(type);
+    if (okType && !isHeicLikeFile(file)) return file;
+    if (isHeicLikeFile(file) || /^image\\//i.test(type) || !type) {
+      try {
+        return await rasterizeImageFileToJpeg(file, 1600);
+      } catch {
+        if (isHeicLikeFile(file)) {
+          throw new Error("HEIC не поддерживается в Mini App — сохрани фото как JPEG/PNG в Фото и повтори.");
+        }
+        throw new Error("Не удалось прочитать изображение. Сохрани как JPEG/PNG и повтори.");
+      }
+    }
+    throw new Error("Нужно изображение JPEG, PNG, WebP или GIF (не HEIC).");
   }
 
   function adminDeepLink(c, kind) {
@@ -1997,7 +2102,7 @@ export function renderOwnerMiniAppHtml(): string {
     return new Promise((resolve) => {
       const input = document.createElement("input");
       input.type = "file";
-      input.accept = "image/jpeg,image/png,image/webp,image/gif";
+      input.accept = "image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif";
       input.style.display = "none";
       const done = (file) => {
         try { input.remove(); } catch {}
@@ -2017,9 +2122,17 @@ export function renderOwnerMiniAppHtml(): string {
     }
     let cancelled = false;
     const ac = new AbortController();
+    let localPreviewUrl = "";
     try {
-      const file = await pickMediaFile();
-      if (!file) return;
+      const picked = await pickMediaFile();
+      if (!picked) return;
+      let file;
+      try {
+        file = await prepareMediaUploadFile(picked);
+      } catch (prepErr) {
+        await notifyAlert((prepErr && prepErr.message) || "Не удалось подготовить фото.");
+        return;
+      }
       // Vercel serverless request body ~4.5 MiB — gate early with a clear path.
       const maxMiniAppBytes = 4 * 1024 * 1024;
       if (file.size > maxMiniAppBytes) {
@@ -2028,10 +2141,17 @@ export function renderOwnerMiniAppHtml(): string {
         );
         return;
       }
-      if (file.type && !/^image\\/(jpeg|png|webp|gif)$/i.test(file.type)) {
-        await notifyAlert("Нужно изображение JPEG, PNG, WebP или GIF (не HEIC).");
-        return;
-      }
+      try { localPreviewUrl = URL.createObjectURL(file); } catch {}
+      const isBanner = kind === "banner";
+      const isPoolAppend = kind === "card_pool";
+      const poolCount = Array.isArray(c.card_images) ? c.card_images.length : 0;
+      const confirmText = isBanner
+        ? "Поставить баннер для @" + c.slug + "?"
+        : isPoolAppend
+          ? "Добавить фото в пул @" + c.slug + " (" + poolCount + "/5)?\\nСуществующие фото останутся — это дополнение, не замена."
+          : "Заменить аватар @" + c.slug + "?";
+      const dangerOk = await confirmDialog(confirmText);
+      if (!dangerOk) return;
       showBusySheet("Загружаю фото…", {
         onCancel: () => {
           cancelled = true;
@@ -2045,16 +2165,6 @@ export function renderOwnerMiniAppHtml(): string {
         closeSheet();
       }
       if (cancelled) return;
-      const isBanner = kind === "banner";
-      const confirmText = isBanner
-        ? "Поставить баннер для @" + c.slug + "?"
-        : "Добавить фото в пул @" + c.slug + "?";
-      const dangerOk = await typedConfirmDialog(
-        confirmText + "\\nСтарое изображение перестанет отдаваться по старому ключу.",
-        "@" + c.slug,
-        isBanner ? "Поставить баннер" : "Добавить фото"
-      );
-      if (!dangerOk) return;
       if (isBanner) {
         await runCreatorAction(
           c,
@@ -2068,7 +2178,7 @@ export function renderOwnerMiniAppHtml(): string {
           c,
           "creator.media.set_avatar",
           { storage_key: uploaded.storage_key, mode: kind === "avatar" ? "replace" : "append" },
-          "Добавить фото?",
+          isPoolAppend ? "Добавить фото в пул?" : "Заменить аватар?",
           "media"
         );
       }
@@ -2076,6 +2186,10 @@ export function renderOwnerMiniAppHtml(): string {
       try { closeSheet(); } catch {}
       if (cancelled || (e && e.name === "AbortError")) return;
       await notifyAlert((e && e.message) || "Не удалось добавить фото.");
+    } finally {
+      if (localPreviewUrl) {
+        try { URL.revokeObjectURL(localPreviewUrl); } catch {}
+      }
     }
   }
 
@@ -2085,11 +2199,7 @@ export function renderOwnerMiniAppHtml(): string {
       return;
     }
     try {
-      const ok = await typedConfirmDialog(
-        "Удалить фото из пула @" + c.slug + "?\\nСтарое изображение перестанет отдаваться по старому ключу.",
-        "@" + c.slug,
-        "Удалить фото"
-      );
+      const ok = await confirmDialog("Удалить это фото из пула @" + c.slug + "?");
       if (!ok) return;
       const nextKeys = (c.card_images || []).map((x) => x.key).filter((k) => k && k !== key);
       await runCreatorAction(
@@ -2110,11 +2220,7 @@ export function renderOwnerMiniAppHtml(): string {
       return;
     }
     try {
-      const ok = await typedConfirmDialog(
-        "Убрать баннер @" + c.slug + "?\\nСтарое изображение перестанет отдаваться по старому ключу.",
-        "@" + c.slug,
-        "Убрать баннер"
-      );
+      const ok = await confirmDialog("Убрать баннер @" + c.slug + "?");
       if (!ok) return;
       await runCreatorAction(
         c,
