@@ -822,6 +822,11 @@ test("Mini App HTML ships P4 media wallet slug admission + C2", async () => {
   assert.ok(html.includes("Выплаты уйдут на новый адрес"));
   assert.ok(html.includes("Старые ссылки /about/"));
   assert.ok(html.includes("Обложка случайная"));
+  // Pool add is append (no overwrite scare-copy / no typed @slug gate).
+  assert.ok(html.includes("Существующие фото останутся"));
+  assert.ok(html.includes("prepareMediaUploadFile"));
+  assert.ok(html.includes("absSiteMediaUrl"));
+  assert.ok(!html.includes("Старое изображение перестанет отдаваться по старому ключу"));
   // Loading must be an in-app sheet, not a stuck tg.showAlert spinner.
   assert.ok(html.includes("Never use tg.showAlert as a spinner"));
 });
@@ -851,6 +856,7 @@ test("Mini App HTML ships S8 Доход + hub empty-states (P5)", async () => {
   assert.ok(csp.includes("base-uri 'self'"));
   assert.ok(csp.includes("object-src 'none'"));
   assert.ok(csp.includes("form-action 'self'"));
+  assert.ok(csp.includes("blob:"), "CSP img-src must allow blob thumbs from media proxy");
 });
 
 /** Parity smoke vs UX §5 — every mapped control reachable or deep-linked in Mini App HTML. */

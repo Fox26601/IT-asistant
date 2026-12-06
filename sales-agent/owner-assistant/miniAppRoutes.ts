@@ -257,7 +257,7 @@ export function mountMiniAppRoutes(app: Hono, overrides: Partial<MiniAppDeps> = 
     c.header("Cache-Control", "no-store");
     c.header(
       "Content-Security-Policy",
-      `default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; script-src 'unsafe-inline' https://telegram.org; style-src 'unsafe-inline'; img-src 'self' data:${mediaSrc}; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org`
+      `default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; script-src 'unsafe-inline' https://telegram.org; style-src 'unsafe-inline'; img-src 'self' data: blob:${mediaSrc}; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org`
     );
     return c.html(renderOwnerMiniAppHtml());
   });

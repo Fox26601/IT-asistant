@@ -123,10 +123,16 @@ export async function handleMediaHandoffPhoto(
     const kb = new InlineKeyboard()
       .text("✅ Принять", MEDIA_HANDOFF_CB.accept)
       .text("Отмена", MEDIA_HANDOFF_CB.reject);
+    const appendHint =
+      session.kind === "card_pool"
+        ? "Фото добавится в пул (до 5) — существующие останутся."
+        : session.kind === "banner"
+          ? "Баннер будет заменён."
+          : "Аватар будет заменён.";
     await ctx.reply(
       [
         `Принять ${label} для @${session.slug}?`,
-        "Старое изображение перестанет отдаваться по старому ключу.",
+        appendHint,
         uploaded.url ? `Превью: ${uploaded.url}` : `key: …${uploaded.storage_key.slice(-8)}`,
       ].join("\n"),
       { reply_markup: kb }
