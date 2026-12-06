@@ -1608,9 +1608,17 @@ export type CreatorMediaUploadResult = {
   kind?: string;
 };
 
+/** Map Mini App / handoff kind → HF multipart `purpose` (avatar|card|banner). */
+export function creatorMediaUploadPurpose(kind: CreatorMediaUploadKind): "avatar" | "card" | "banner" {
+  if (kind === "banner") return "banner";
+  if (kind === "card_pool") return "card";
+  return "avatar";
+}
+
 /**
  * HF multipart upload for creator card media (P4).
- * POST /api/owner/creators/{id}/media/upload — fields: file, kind.
+ * POST /api/owner/creators/{id}/media — fields: file, purpose=avatar|card|banner.
+ * Response: { key, purpose, path, … }; then issue creator.media.* with that key.
  */
 export async function uploadCreatorMedia(
   telegramId: string,
@@ -1628,17 +1636,20 @@ export async function uploadCreatorMedia(
   if (!secret || secret === "change-me" || !base) {
     throw new OwnerApiError("not_configured");
   }
+  const purpose = creatorMediaUploadPurpose(input.kind);
   const form = new FormData();
   const copy = Uint8Array.from(input.bytes);
   const blob = new Blob([copy.buffer], {
     type: input.contentType || "image/jpeg",
   });
   form.append("file", blob, input.filename || "photo.jpg");
-  form.append("kind", input.kind);
+  form.append("purpose", purpose);
+  if (input.filename) form.append("filename", input.filename);
+  if (input.contentType) form.append("content_type", input.contentType);
   let res: Response;
   try {
     res = await (deps?.fetchImpl ?? fetch)(
-      `${base}/api/owner/creators/${encodeURIComponent(creatorId)}/media/upload`,
+      `${base}/api/owner/creators/${encodeURIComponent(creatorId)}/media`,
       {
         method: "POST",
         redirect: "error",
@@ -1659,6 +1670,8 @@ export async function uploadCreatorMedia(
   let body: Partial<CreatorMediaUploadResult> & {
     key?: string;
     storageKey?: string;
+    path?: string;
+    purpose?: string;
   };
   try {
     body = (await res.json()) as typeof body;
@@ -1671,11 +1684,18 @@ export async function uploadCreatorMedia(
     (typeof body.storageKey === "string" && body.storageKey.trim()) ||
     "";
   if (!storageKey) throw new OwnerApiError("upstream", res.status, "missing_storage_key");
+  const siteBase = base;
+  const pathUrl =
+    typeof body.path === "string" && body.path.trim()
+      ? body.path.startsWith("http")
+        ? body.path.trim()
+        : `${siteBase}${body.path.startsWith("/") ? "" : "/"}${body.path.trim()}`
+      : undefined;
   return {
     ok: true,
     storage_key: storageKey,
-    url: typeof body.url === "string" ? body.url : undefined,
-    kind: typeof body.kind === "string" ? body.kind : input.kind,
+    url: typeof body.url === "string" ? body.url : pathUrl,
+    kind: typeof body.purpose === "string" ? body.purpose : input.kind,
   };
 }
 

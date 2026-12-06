@@ -25,9 +25,12 @@ import {
   ownerApiErrorText,
   probeSiteReady,
   stepOwnerAction,
+  uploadCreatorMedia,
   validateCreatorMediaUrl,
   type CreatorCabinetDetail,
   type CreatorList,
+  type CreatorMediaUploadKind,
+  type CreatorMediaUploadResult,
   type ExecuteActionResult,
   type IntakePauseStatus,
   type IssueActionInput,
@@ -80,6 +83,7 @@ const ALLOWED_MINIAPP_ACTIONS: ReadonlySet<string> = new Set([
   "creator.payout.set_wallet",
   "creator.live.save_admission",
   "creator.media.set_avatar",
+  "creator.media.clear_avatar",
   "creator.media.set_banner",
   "creator.media.clear_banner",
   "creator.media.set_card_pool",
@@ -113,6 +117,16 @@ export type MiniAppDeps = {
   step(ownerId: string, token: string, idemKey?: string): Promise<StepActionResult>;
   execute(ownerId: string, token: string, idemKey?: string): Promise<ExecuteActionResult>;
   fetchMedia?(url: string): Promise<Response>;
+  uploadMedia?(
+    ownerId: string,
+    creatorId: string,
+    input: {
+      kind: CreatorMediaUploadKind;
+      bytes: Uint8Array | Buffer;
+      filename?: string;
+      contentType?: string;
+    }
+  ): Promise<CreatorMediaUploadResult>;
 };
 
 export function defaultMiniAppDeps(): MiniAppDeps {
@@ -142,7 +156,26 @@ export function defaultMiniAppDeps(): MiniAppDeps {
     issue: (id, input) => issueOwnerAction(id, input),
     step: (id, token, idem) => stepOwnerAction(id, token, idem),
     execute: (id, token, idem) => executeOwnerAction(id, token, idem),
+    uploadMedia: (ownerId, creatorId, input) => uploadCreatorMedia(ownerId, creatorId, input),
   };
+}
+
+/** HF list exposes actions_enabled (OWNER_WRITE); older detail DTOs omitted it. */
+async function withActionsEnabledFallback(
+  deps: MiniAppDeps,
+  ownerId: string,
+  detail: CreatorCabinetDetail
+): Promise<CreatorCabinetDetail> {
+  if (detail.actions_enabled) return detail;
+  try {
+    const enabled = await deps.creators(ownerId, "enabled", 1);
+    if (enabled.actions_enabled) return { ...detail, actions_enabled: true };
+    const pending = await deps.creators(ownerId, "pending", 1);
+    if (pending.actions_enabled) return { ...detail, actions_enabled: true };
+  } catch {
+    /* keep detail as-is */
+  }
+  return detail;
 }
 
 async function resolveCreatorDetail(
@@ -152,7 +185,8 @@ async function resolveCreatorDetail(
 ): Promise<CreatorCabinetDetail> {
   if (deps.creatorDetailEnabled) {
     try {
-      return await deps.creatorDetail(ownerId, creatorId);
+      const detail = await deps.creatorDetail(ownerId, creatorId);
+      return await withActionsEnabledFallback(deps, ownerId, detail);
     } catch (err) {
       const kind = err instanceof OwnerApiError ? err.kind : "";
       if (
@@ -425,6 +459,76 @@ export function mountMiniAppRoutes(app: Hono, overrides: Partial<MiniAppDeps> = 
       c.header("Cache-Control", "private, max-age=300");
       c.header("Content-Type", contentType);
       return c.body(buf);
+    } catch (err) {
+      return mapApiError(c, err);
+    }
+  });
+
+  app.post("/webapp/api/creators/:id/media/upload", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    if (!auth.deps.assistantEnabled) {
+      return c.json(
+        {
+          ok: false,
+          error: "assistant_disabled",
+          message: "Режим управления выключен (OWNER_ASSISTANT_ENABLED=false).",
+        },
+        403
+      );
+    }
+    const creatorId = c.req.param("id");
+    if (!CREATOR_ID_RE.test(creatorId)) {
+      return c.json({ ok: false, error: "bad_request", message: "Некорректный креатор." }, 400);
+    }
+    let form: Record<string, string | File>;
+    try {
+      form = (await c.req.parseBody({ all: true })) as Record<string, string | File>;
+    } catch {
+      return c.json({ ok: false, error: "bad_request", message: "Некорректная multipart-форма." }, 400);
+    }
+    const kindRaw = typeof form.kind === "string" ? form.kind.trim() : "";
+    const kind: CreatorMediaUploadKind | null =
+      kindRaw === "banner" || kindRaw === "avatar" || kindRaw === "card_pool" ? kindRaw : null;
+    if (!kind) {
+      return c.json(
+        { ok: false, error: "bad_request", message: "Укажи kind: card_pool | banner | avatar." },
+        400
+      );
+    }
+    const file = form.file;
+    if (!file || typeof file === "string" || typeof (file as File).arrayBuffer !== "function") {
+      return c.json({ ok: false, error: "bad_request", message: "Нужен файл file (изображение)." }, 400);
+    }
+    const contentType = (file.type || "image/jpeg").trim() || "image/jpeg";
+    if (!/^image\//i.test(contentType)) {
+      return c.json({ ok: false, error: "bad_request", message: "Нужно изображение (image/*)." }, 400);
+    }
+    try {
+      await resolveCreatorDetail(auth.deps, auth.ownerId, creatorId);
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (!bytes.byteLength) {
+        return c.json({ ok: false, error: "bad_request", message: "Пустой файл." }, 400);
+      }
+      if (bytes.byteLength > 16 * 1024 * 1024) {
+        return c.json({ ok: false, error: "bad_request", message: "Файл слишком большой (макс 16 МБ)." }, 400);
+      }
+      const upload =
+        auth.deps.uploadMedia ??
+        ((ownerId: string, id: string, input: Parameters<typeof uploadCreatorMedia>[2]) =>
+          uploadCreatorMedia(ownerId, id, input));
+      const uploaded = await upload(auth.ownerId, creatorId, {
+        kind,
+        bytes,
+        filename: file.name || "photo.jpg",
+        contentType,
+      });
+      return c.json({
+        ok: true,
+        storage_key: uploaded.storage_key,
+        url: uploaded.url,
+        kind,
+      });
     } catch (err) {
       return mapApiError(c, err);
     }
