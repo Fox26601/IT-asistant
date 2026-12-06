@@ -767,6 +767,9 @@ test("Mini App HTML ships S2/S2a profile edit sheet chrome", async () => {
   assert.ok(html.includes("creator.profile.set_slug"));
   assert.ok(html.includes("openSlugChangeSheet"));
   assert.ok(html.includes("creator.card.set_enabled"));
+  assert.ok(html.includes("hubWritesEnabled"));
+  assert.ok(html.includes("inheritActionsEnabledFromList"));
+  assert.ok(html.includes("hubWriteGateLabel"));
 });
 
 test("Mini App HTML ships S4 booking + S6a tip-menu editors", async () => {
@@ -1382,6 +1385,47 @@ test("creator detail inherits actions_enabled from list when HF omits it", async
   assert.equal(json.ok, true);
   assert.equal(json.creator.actions_enabled, true);
   assert.equal(json.creator.card_images[0].key, "k1");
+});
+
+test("creator detail keeps HF top-level actions_enabled without list fallback", async () => {
+  let listCalls = 0;
+  const app = new Hono();
+  mountMiniAppRoutes(
+    app,
+    baseHubDeps({
+      creatorDetail: async () =>
+        normalizeCreatorCabinetDetail(
+          {
+            id: CREATOR_ID,
+            slug: "kira",
+            display_name: "Kira",
+            enabled: true,
+            version: 12,
+            created_at: "2026-11-02T00:00:00Z",
+            tagline: "hello",
+            model_name: "Kira",
+          },
+          { source: "hf", actionsEnabled: true }
+        ),
+      creators: async () => {
+        listCalls += 1;
+        return { ...CREATORS, actions_enabled: false };
+      },
+    })
+  );
+  const validInit = signInitData({
+    auth_date: String(NOW_SEC),
+    user: JSON.stringify({ id: OWNER_ID, first_name: "Daniil" }),
+  });
+  const res = await app.request(`/webapp/api/creators/${CREATOR_ID}`, {
+    headers: { "X-Telegram-Init-Data": validInit },
+  });
+  assert.equal(res.status, 200);
+  const json = (await res.json()) as any;
+  assert.equal(json.ok, true);
+  assert.equal(json.creator.actions_enabled, true);
+  assert.equal(json.creator.tagline, "hello");
+  assert.equal(listCalls, 0);
 });
 
 test("media upload endpoint proxies file to HF uploadMedia", async () => {

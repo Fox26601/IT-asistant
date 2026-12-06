@@ -1334,9 +1334,27 @@ export function renderOwnerMiniAppHtml(): string {
     return el("span", { class: "badge danger", text: "Нет KYC" });
   }
 
-  function appendCreatorActionButtons(container, c, after) {
+  /** HF list exposes OWNER_WRITE as actions_enabled; detail may omit it (pre-#104). */
+  function inheritActionsEnabledFromList(c) {
+    if (!c || c.actions_enabled) return c;
+    if (state.creators && state.creators.actions_enabled) c.actions_enabled = true;
+    return c;
+  }
+
+  function hubWritesEnabled(c) {
     const flags = (state.boot && state.boot.flags) || {};
-    if (!(flags.assistant_enabled && c.actions_enabled)) return;
+    inheritActionsEnabledFromList(c);
+    return Boolean(flags.assistant_enabled && c && c.actions_enabled);
+  }
+
+  function hubWriteGateLabel() {
+    const flags = (state.boot && state.boot.flags) || {};
+    if (!flags.assistant_enabled) return "Управление выкл";
+    return "Запись выключена";
+  }
+
+  function appendCreatorActionButtons(container, c, after) {
+    if (!hubWritesEnabled(c)) return;
     const addBtn = (cls, label, action, confirm) => {
       container.appendChild(
         el("button", {
@@ -1475,8 +1493,7 @@ export function renderOwnerMiniAppHtml(): string {
 
   function renderHubProfile(c) {
     if (!c.detail_available) return renderHubStub("Профиль");
-    const flags = (state.boot && state.boot.flags) || {};
-    const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
+    const canEdit = hubWritesEnabled(c);
     const cardOn = c.about_card_enabled !== false;
     const head = el("div", { class: "row" }, [
       el("strong", { text: "Профиль" }),
@@ -1486,16 +1503,14 @@ export function renderOwnerMiniAppHtml(): string {
             text: "Править",
             onclick: () => openProfileEditSheet(c),
           })
-        : el("span", { class: "muted", text: "Запись выключена" }),
+        : el("span", { class: "muted", text: hubWriteGateLabel() }),
     ]);
     const card = el("div", { class: "card" }, [head]);
     const genderText =
       c.model_gender === "other" && c.model_gender_custom
         ? genderLabel("other") + ": " + c.model_gender_custom
         : genderLabel(c.model_gender || "");
-    const rows = [
-      ["@slug", "@" + c.slug],
-      ["Карточка", cardOn ? "Вкл (публичная)" : "Выкл (скрыта)"],
+    const safeRows = [
       ["Имя", c.model_name || c.display_name || "—"],
       ["Слоган", c.tagline || "—"],
       ["Bio профиля", c.profile_bio || "—"],
@@ -1509,11 +1524,28 @@ export function renderOwnerMiniAppHtml(): string {
       ["Fansly", c.url_fansly || "—"],
       ["Порядок", c.about_sort_order != null ? String(c.about_sort_order) : "—"],
     ];
-    rows.forEach(([k, v]) => {
-      card.appendChild(el("div", { class: "row" }, [
+    card.appendChild(
+      el("div", { class: "row" }, [
+        el("span", { class: "muted", text: "@slug" }),
+        el("span", { text: "@" + c.slug }),
+      ])
+    );
+    card.appendChild(
+      el("div", { class: "row" }, [
+        el("span", { class: "muted", text: "Карточка" }),
+        el("span", { text: cardOn ? "Вкл (публичная)" : "Выкл (скрыта)" }),
+      ])
+    );
+    safeRows.forEach(([k, v]) => {
+      const row = el("div", {
+        class: "row" + (canEdit ? " tap" : ""),
+        style: canEdit ? "cursor:pointer" : "",
+        onclick: canEdit ? () => openProfileEditSheet(c) : undefined,
+      }, [
         el("span", { class: "muted", text: k }),
         el("span", { text: v }),
-      ]));
+      ]);
+      card.appendChild(row);
     });
     if (canEdit) {
       const actions = el("div", { class: "row", style: "flex-wrap:wrap;gap:6px;margin-top:4px" });
@@ -1602,9 +1634,8 @@ export function renderOwnerMiniAppHtml(): string {
   }
 
   async function toggleAboutCardEnabled(c, enabled) {
-    const flags = (state.boot && state.boot.flags) || {};
-    if (!(flags.assistant_enabled && c.actions_enabled)) {
-      notifyAlert("Запись выключена.");
+    if (!hubWritesEnabled(c)) {
+      notifyAlert(hubWriteGateLabel() + ".");
       return;
     }
     try {
@@ -1853,9 +1884,8 @@ export function renderOwnerMiniAppHtml(): string {
   }
 
   async function startMediaHandoff(c, kind) {
-    const flags = (state.boot && state.boot.flags) || {};
-    if (!(flags.assistant_enabled && c.actions_enabled)) {
-      notifyAlert("Запись выключена.");
+    if (!hubWritesEnabled(c)) {
+      notifyAlert(hubWriteGateLabel() + ".");
       return;
     }
     try {
@@ -1909,9 +1939,8 @@ export function renderOwnerMiniAppHtml(): string {
   }
 
   async function addMediaFromFile(c, kind) {
-    const flags = (state.boot && state.boot.flags) || {};
-    if (!(flags.assistant_enabled && c.actions_enabled)) {
-      notifyAlert("Запись выключена.");
+    if (!hubWritesEnabled(c)) {
+      notifyAlert(hubWriteGateLabel() + ".");
       return;
     }
     try {
@@ -1952,9 +1981,8 @@ export function renderOwnerMiniAppHtml(): string {
   }
 
   async function removeCardPoolKey(c, key) {
-    const flags = (state.boot && state.boot.flags) || {};
-    if (!(flags.assistant_enabled && c.actions_enabled)) {
-      notifyAlert("Запись выключена.");
+    if (!hubWritesEnabled(c)) {
+      notifyAlert(hubWriteGateLabel() + ".");
       return;
     }
     try {
@@ -1978,9 +2006,8 @@ export function renderOwnerMiniAppHtml(): string {
   }
 
   async function clearBanner(c) {
-    const flags = (state.boot && state.boot.flags) || {};
-    if (!(flags.assistant_enabled && c.actions_enabled)) {
-      notifyAlert("Запись выключена.");
+    if (!hubWritesEnabled(c)) {
+      notifyAlert(hubWriteGateLabel() + ".");
       return;
     }
     try {
@@ -2004,8 +2031,7 @@ export function renderOwnerMiniAppHtml(): string {
 
   function renderHubMedia(c) {
     if (!c.detail_available) return renderHubStub("Медиа");
-    const flags = (state.boot && state.boot.flags) || {};
-    const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
+    const canEdit = hubWritesEnabled(c);
     const pool = Array.isArray(c.card_images) ? c.card_images.slice(0, 5) : [];
     const wrap = el("div", { style: "display:flex;flex-direction:column;gap:12px" });
 
@@ -2020,7 +2046,7 @@ export function renderOwnerMiniAppHtml(): string {
       }),
     ]);
     if (!canEdit) {
-      poolCard.appendChild(el("div", { class: "muted", text: "Запись выключена" }));
+      poolCard.appendChild(el("div", { class: "muted", text: hubWriteGateLabel() }));
     }
     const grid = el("div", { class: "media-grid" });
     pool.forEach((item, idx) => {
@@ -2144,8 +2170,7 @@ export function renderOwnerMiniAppHtml(): string {
 
   function renderHubWallet(c) {
     if (!c.detail_available) return renderHubStub("Кошелёк");
-    const flags = (state.boot && state.boot.flags) || {};
-    const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
+    const canEdit = hubWritesEnabled(c);
     const wrap = el("div", { style: "display:flex;flex-direction:column;gap:12px" });
     const hasWallet = Boolean(c.payout_wallet_masked);
     if (!hasWallet) {
@@ -2200,7 +2225,7 @@ export function renderOwnerMiniAppHtml(): string {
         })
       );
     } else {
-      actions.appendChild(el("span", { class: "muted", text: "Запись выключена" }));
+      actions.appendChild(el("span", { class: "muted", text: hubWriteGateLabel() }));
     }
     wrap.appendChild(actions);
     wrap.appendChild(
@@ -2579,9 +2604,8 @@ export function renderOwnerMiniAppHtml(): string {
   }
 
   async function toggleWebcamEnabled(c, enabled) {
-    const flags = (state.boot && state.boot.flags) || {};
-    if (!(flags.assistant_enabled && c.actions_enabled)) {
-      notifyAlert("Запись выключена.");
+    if (!hubWritesEnabled(c)) {
+      notifyAlert(hubWriteGateLabel() + ".");
       return;
     }
     try {
@@ -2952,8 +2976,7 @@ export function renderOwnerMiniAppHtml(): string {
         },
       })
     );
-    const flags = (state.boot && state.boot.flags) || {};
-    const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
+    const canEdit = hubWritesEnabled(c);
     if (canEdit) {
       actions.appendChild(
         el("button", {
@@ -2987,7 +3010,7 @@ export function renderOwnerMiniAppHtml(): string {
         })
       );
     } else {
-      actions.appendChild(el("span", { class: "muted", text: "Запись выключена" }));
+      actions.appendChild(el("span", { class: "muted", text: hubWriteGateLabel() }));
     }
     card.appendChild(actions);
     wrap.appendChild(card);
@@ -3066,8 +3089,7 @@ export function renderOwnerMiniAppHtml(): string {
         },
       })
     );
-    const flags = (state.boot && state.boot.flags) || {};
-    const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
+    const canEdit = hubWritesEnabled(c);
     if (canEdit) {
       actions.appendChild(
         el("button", {
@@ -3105,7 +3127,7 @@ export function renderOwnerMiniAppHtml(): string {
         })
       );
     } else {
-      actions.appendChild(el("span", { class: "muted", text: "Запись выключена" }));
+      actions.appendChild(el("span", { class: "muted", text: hubWriteGateLabel() }));
     }
     card.appendChild(actions);
     card.appendChild(el("div", { class: "muted", text: "Admission (вход) — в следующей фазе (P4)." }));
@@ -3464,8 +3486,7 @@ export function renderOwnerMiniAppHtml(): string {
         },
       })
     );
-    const flags = (state.boot && state.boot.flags) || {};
-    const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
+    const canEdit = hubWritesEnabled(c);
     if (canEdit) {
       actions.appendChild(
         el("button", {
@@ -3506,7 +3527,7 @@ export function renderOwnerMiniAppHtml(): string {
         })
       );
     } else {
-      actions.appendChild(el("span", { class: "muted", text: "Запись выключена" }));
+      actions.appendChild(el("span", { class: "muted", text: hubWriteGateLabel() }));
     }
     card.appendChild(actions);
     wrap.appendChild(card);
@@ -3643,8 +3664,7 @@ export function renderOwnerMiniAppHtml(): string {
     paintRows();
     card.appendChild(list);
 
-    const flags = (state.boot && state.boot.flags) || {};
-    const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
+    const canEdit = hubWritesEnabled(c);
     const actions = el("div", { class: "row", style: "margin-top:10px;flex-wrap:wrap;gap:6px" });
     if (canEdit && draft.rows.length) {
       actions.appendChild(
@@ -3683,7 +3703,7 @@ export function renderOwnerMiniAppHtml(): string {
         })
       );
     } else if (!canEdit) {
-      actions.appendChild(el("span", { class: "muted", text: "Запись выключена" }));
+      actions.appendChild(el("span", { class: "muted", text: hubWriteGateLabel() }));
     }
     if (c.admin_path) {
       actions.appendChild(
@@ -3789,8 +3809,7 @@ export function renderOwnerMiniAppHtml(): string {
         },
       })
     );
-    const flags = (state.boot && state.boot.flags) || {};
-    const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
+    const canEdit = hubWritesEnabled(c);
     if (canEdit) {
       actions.appendChild(
         el("button", {
@@ -3824,7 +3843,7 @@ export function renderOwnerMiniAppHtml(): string {
         })
       );
     } else {
-      actions.appendChild(el("span", { class: "muted", text: "Запись выключена" }));
+      actions.appendChild(el("span", { class: "muted", text: hubWriteGateLabel() }));
     }
     card.appendChild(actions);
     wrap.appendChild(card);
@@ -3915,8 +3934,7 @@ export function renderOwnerMiniAppHtml(): string {
     if (!c.detail_available) return renderHubStub("Бронь");
     if (state.hubSubView === "webcam_menu") return renderPracticeMenuEditor(c, "webcam");
     if (state.hubSubView === "personal_menu") return renderPracticeMenuEditor(c, "personal");
-    const flags = (state.boot && state.boot.flags) || {};
-    const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
+    const canEdit = hubWritesEnabled(c);
     const camOn = c.webcam_booking_enabled === true;
     const wrap = el("div", { style: "display:flex;flex-direction:column;gap:12px" });
     const head = el("div", { class: "card" }, [
@@ -3967,7 +3985,7 @@ export function renderOwnerMiniAppHtml(): string {
         })
       );
     } else {
-      row.appendChild(el("span", { class: "muted", text: "Запись выключена" }));
+      row.appendChild(el("span", { class: "muted", text: hubWriteGateLabel() }));
     }
     row.appendChild(
       el("button", {
@@ -4017,8 +4035,7 @@ export function renderOwnerMiniAppHtml(): string {
         hubEmptyState("Пусто", "Tip-menu пуст и вход не задан — открой Tip-menu или Вход.")
       );
     }
-    const flags = (state.boot && state.boot.flags) || {};
-    const canEdit = Boolean(flags.assistant_enabled && c.actions_enabled);
+    const canEdit = hubWritesEnabled(c);
     const actions = el("div", { class: "card" }, [
       el("div", { class: "row", style: "flex-wrap:wrap;gap:6px" }, [
         el("button", {
@@ -4100,8 +4117,9 @@ export function renderOwnerMiniAppHtml(): string {
     openDrawer((box) => box.appendChild(el("div", { class: "card", text: "Загрузка карточки…" })));
     try {
       const res = await api("/webapp/api/creators/" + encodeURIComponent(creatorId));
-      state.hubDetail = res.creator;
-      paintCreatorHub(res.creator);
+      const creator = inheritActionsEnabledFromList(res.creator);
+      state.hubDetail = creator;
+      paintCreatorHub(creator);
     } catch (e) {
       openDrawer((box) => {
         box.appendChild(el("div", { class: "err-banner", text: e.message }));
