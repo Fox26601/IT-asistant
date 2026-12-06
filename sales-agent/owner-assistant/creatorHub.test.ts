@@ -9,6 +9,8 @@ import {
   OwnerApiError,
   creatorDetailFromListItem,
   creatorMediaUploadPurpose,
+  ownerApiErrorText,
+  ownerMediaUploadErrorText,
   flattenCreatorCabinetRaw,
   normalizeBookingPractices,
   normalizeCardImages,
@@ -803,6 +805,9 @@ test("Mini App HTML ships P4 media wallet slug admission + C2", async () => {
   assert.ok(html.includes("renderHubWallet"));
   assert.ok(html.includes("startMediaHandoff"));
   assert.ok(html.includes("addMediaFromFile"));
+  assert.ok(html.includes("showBusySheet"));
+  assert.ok(html.includes("Загружаю фото…"));
+  assert.ok(html.includes("макс 4 МБ"));
   assert.ok(html.includes("Изменить кошелёк"));
   assert.ok(html.includes("Сохранить кошелёк"));
   assert.ok(html.includes("creator.payout.set_wallet"));
@@ -817,6 +822,8 @@ test("Mini App HTML ships P4 media wallet slug admission + C2", async () => {
   assert.ok(html.includes("Выплаты уйдут на новый адрес"));
   assert.ok(html.includes("Старые ссылки /about/"));
   assert.ok(html.includes("Обложка случайная"));
+  // Loading must be an in-app sheet, not a stuck tg.showAlert spinner.
+  assert.ok(html.includes("Never use tg.showAlert as a spinner"));
 });
 
 test("Mini App HTML ships S8 Доход + hub empty-states (P5)", async () => {
@@ -1352,6 +1359,21 @@ test("creatorMediaUploadPurpose maps Mini App kinds to HF purpose", () => {
   assert.equal(creatorMediaUploadPurpose("banner"), "banner");
 });
 
+test("owner media upload error copy covers HF reject codes", () => {
+  assert.equal(ownerMediaUploadErrorText("not_found"), "Профиль креатора не найден на сайте.");
+  assert.ok(ownerMediaUploadErrorText("invalid_purpose")?.includes("purpose"));
+  assert.ok(ownerMediaUploadErrorText("heic_not_web_safe")?.includes("HEIC"));
+  assert.ok(ownerMediaUploadErrorText("storage_not_configured")?.includes("Хранилище"));
+  assert.equal(
+    ownerApiErrorText(new OwnerApiError("not_found", 404, "not_found")),
+    "Профиль креатора не найден на сайте."
+  );
+  assert.equal(
+    ownerApiErrorText(new OwnerApiError("bad_request", 400, "invalid_purpose")),
+    ownerMediaUploadErrorText("invalid_purpose")
+  );
+});
+
 test("creator detail inherits actions_enabled from list when HF omits it", async () => {
   const app = new Hono();
   mountMiniAppRoutes(
@@ -1473,6 +1495,96 @@ test("media upload endpoint proxies file to HF uploadMedia", async () => {
   assert.equal(seen.length, 1);
   assert.equal(seen[0]?.kind, "card_pool");
   assert.equal(seen[0]?.bytes, 4);
+});
+
+test("media upload rejects Mini App payload over 4 MiB with clear message", async () => {
+  const app = new Hono();
+  let uploaded = false;
+  mountMiniAppRoutes(
+    app,
+    baseHubDeps({
+      creatorDetail: async () =>
+        normalizeCreatorCabinetDetail(
+          {
+            id: CREATOR_ID,
+            slug: "kira",
+            display_name: "Kira",
+            enabled: true,
+            version: 11,
+            created_at: "2026-11-02T00:00:00Z",
+            actions_enabled: true,
+          },
+          { source: "hf", actionsEnabled: true }
+        ),
+      uploadMedia: async () => {
+        uploaded = true;
+        return { ok: true, storage_key: "creator_card/x/photo.jpg" };
+      },
+    })
+  );
+  const validInit = signInitData({
+    auth_date: String(NOW_SEC),
+    user: JSON.stringify({ id: OWNER_ID, first_name: "Daniil" }),
+  });
+  const fd = new FormData();
+  fd.append("kind", "card_pool");
+  fd.append(
+    "file",
+    new Blob([new Uint8Array(4 * 1024 * 1024 + 1)], { type: "image/jpeg" }),
+    "big.jpg"
+  );
+  const res = await app.request(`/webapp/api/creators/${CREATOR_ID}/media/upload`, {
+    method: "POST",
+    headers: { "X-Telegram-Init-Data": validInit },
+    body: fd,
+  });
+  assert.equal(res.status, 400);
+  const json = (await res.json()) as any;
+  assert.equal(json.ok, false);
+  assert.ok(String(json.message || "").includes("4 МБ"));
+  assert.equal(uploaded, false);
+});
+
+test("media upload surfaces HF not_found as clear RU error", async () => {
+  const app = new Hono();
+  mountMiniAppRoutes(
+    app,
+    baseHubDeps({
+      creatorDetail: async () =>
+        normalizeCreatorCabinetDetail(
+          {
+            id: CREATOR_ID,
+            slug: "kira",
+            display_name: "Kira",
+            enabled: true,
+            version: 11,
+            created_at: "2026-11-02T00:00:00Z",
+            actions_enabled: true,
+          },
+          { source: "hf", actionsEnabled: true }
+        ),
+      uploadMedia: async () => {
+        throw new OwnerApiError("not_found", 404, "not_found");
+      },
+    })
+  );
+  const validInit = signInitData({
+    auth_date: String(NOW_SEC),
+    user: JSON.stringify({ id: OWNER_ID, first_name: "Daniil" }),
+  });
+  const fd = new FormData();
+  fd.append("kind", "card_pool");
+  fd.append("file", new Blob([Uint8Array.from([1, 2, 3, 4])], { type: "image/jpeg" }), "shot.jpg");
+  const res = await app.request(`/webapp/api/creators/${CREATOR_ID}/media/upload`, {
+    method: "POST",
+    headers: { "X-Telegram-Init-Data": validInit },
+    body: fd,
+  });
+  assert.equal(res.status, 404);
+  const json = (await res.json()) as any;
+  assert.equal(json.ok, false);
+  assert.equal(json.error, "not_found");
+  assert.ok(String(json.message || "").includes("Профиль креатора не найден"));
 });
 
 test("media handoff start endpoint arms bot session", async () => {

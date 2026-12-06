@@ -1638,8 +1638,9 @@ export async function uploadCreatorMedia(
   }
   const purpose = creatorMediaUploadPurpose(input.kind);
   const form = new FormData();
+  // Copy into a fresh ArrayBuffer-backed view so Blob length matches the image bytes.
   const copy = Uint8Array.from(input.bytes);
-  const blob = new Blob([copy.buffer], {
+  const blob = new Blob([copy], {
     type: input.contentType || "image/jpeg",
   });
   form.append("file", blob, input.filename || "photo.jpg");
@@ -1779,8 +1780,43 @@ export async function probeSiteReady(
   }
 }
 
+/** HF owner media upload `error` codes → RU copy (POST …/creators/{id}/media). */
+export function ownerMediaUploadErrorText(code: string): string | null {
+  switch ((code || "").trim()) {
+    case "not_found":
+      return "Профиль креатора не найден на сайте.";
+    case "invalid_purpose":
+      return "Некорректный тип медиа (нужен purpose: avatar|card|banner).";
+    case "file_required":
+      return "Нужен файл изображения.";
+    case "invalid_form":
+      return "Некорректная multipart-форма загрузки.";
+    case "unsupported_upload_type":
+      return "Неподдерживаемый тип файла — используй JPEG, PNG, WebP или GIF.";
+    case "heic_not_web_safe":
+      return "HEIC не поддерживается — сохрани фото как JPEG/PNG.";
+    case "storage_not_configured":
+      return "Хранилище сайта не настроено — загрузка недоступна.";
+    case "empty_file":
+      return "Пустой файл.";
+    case "payload_too_large":
+      return "Файл слишком большой для сайта (макс 16 МБ).";
+    case "invalid_upload_body":
+      return "Не удалось прочитать файл загрузки.";
+    case "write_disabled":
+      return "Запись на сайте временно отключена (OWNER_WRITE_ENABLED=false).";
+    case "invalid_transition":
+      return "Для этого креатора нельзя менять медиа (непубличный slug).";
+    default:
+      return null;
+  }
+}
+
 export function ownerApiErrorText(err: unknown): string {
   const kind = err instanceof OwnerApiError ? err.kind : "upstream";
+  const code = err instanceof OwnerApiError ? err.code : "";
+  const mediaMsg = ownerMediaUploadErrorText(code);
+  if (mediaMsg) return mediaMsg;
   switch (kind) {
     case "not_configured":
       return "Доступ к данным сайта не настроен (нет OWNER_API_SECRET).";
@@ -1793,7 +1829,7 @@ export function ownerApiErrorText(err: unknown): string {
     case "rate_limited":
       return "Слишком много запросов к сайту. Повтори через минуту.";
     case "not_found":
-      return "Данные или токен не найдены.";
+      return "Профиль или данные на сайте не найдены.";
     case "already_consumed":
       return "Это действие уже выполнено ранее.";
     case "already_submitted":
