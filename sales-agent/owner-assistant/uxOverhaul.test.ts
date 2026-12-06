@@ -219,9 +219,26 @@ test("Mini App routes enforce initData auth, proxy reads, and gate writes throug
 
   const htmlRes = await app.request("/owner-app");
   assert.equal(htmlRes.status, 200);
+  const csp = htmlRes.headers.get("content-security-policy") || "";
+  assert.ok(csp.includes("script-src"), "CSP must declare script-src");
+  assert.ok(csp.includes("https://telegram.org"), "CSP must allow Telegram WebApp script host");
+  assert.ok(csp.includes("connect-src 'self'"), "CSP must keep API connect-src locked to self");
   const html = await htmlRes.text();
   assert.ok(html.includes("telegram-web-app.js"));
   assert.ok(!html.includes(BOT_TOKEN));
+  // Template-literal trap: /\/+$/ inside `...` collapses to //+$/ and comments out the script.
+  assert.ok(!html.includes("replace(//+$"), "owner-app inline JS must not contain broken trailing-slash regex");
+  assert.ok(
+    html.includes('base.replace(new RegExp("/+$"), "")'),
+    "owner-app must emit safe RegExp for trailing-slash trim"
+  );
+  const inlineScripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)]
+    .map((m) => m[1] || "")
+    .filter((body) => body.trim().length > 0);
+  assert.ok(inlineScripts.length >= 1, "owner-app must ship inline boot script");
+  for (const body of inlineScripts) {
+    assert.doesNotThrow(() => new Function(body), "owner-app inline JS must parse");
+  }
 
   // Unauthenticated API call fails closed
   const unauth = await app.request("/webapp/api/bootstrap");
