@@ -8,6 +8,7 @@ import { mountMiniAppRoutes, type MiniAppDeps } from "./miniAppRoutes.js";
 import {
   OwnerApiError,
   creatorDetailFromListItem,
+  creatorMediaUploadPurpose,
   flattenCreatorCabinetRaw,
   normalizeBookingPractices,
   normalizeCardImages,
@@ -798,12 +799,17 @@ test("Mini App HTML ships P4 media wallet slug admission + C2", async () => {
   assert.ok(html.includes("renderHubMedia"));
   assert.ok(html.includes("renderHubWallet"));
   assert.ok(html.includes("startMediaHandoff"));
+  assert.ok(html.includes("addMediaFromFile"));
   assert.ok(html.includes("Изменить кошелёк"));
   assert.ok(html.includes("Сохранить кошелёк"));
   assert.ok(html.includes("creator.payout.set_wallet"));
   assert.ok(html.includes("creator.media.set_card_pool"));
   assert.ok(html.includes("creator.media.clear_banner"));
+  assert.ok(html.includes("creator.media.set_avatar"));
+  assert.ok(html.includes("append"));
   assert.ok(html.includes("media/handoff"));
+  assert.ok(html.includes("media/upload"));
+  assert.ok(html.includes("Из чата"));
   assert.ok(html.includes("Да, подтверждаю"));
   assert.ok(html.includes("Выплаты уйдут на новый адрес"));
   assert.ok(html.includes("Старые ссылки /about/"));
@@ -1309,6 +1315,10 @@ test("Mini App allowlists P4 dangerous media wallet admission actions", async ()
     },
     {
       action: "creator.media.set_avatar",
+      payload: { storage_key: "avatar-1", mode: "append", expected_version: 8 },
+    },
+    {
+      action: "creator.media.clear_avatar",
       payload: { storage_key: "avatar-1", expected_version: 8 },
     },
   ] as const;
@@ -1331,6 +1341,94 @@ test("Mini App allowlists P4 dangerous media wallet admission actions", async ()
     issued.map((i) => i.action),
     actions.map((a) => a.action)
   );
+});
+
+test("creatorMediaUploadPurpose maps Mini App kinds to HF purpose", () => {
+  assert.equal(creatorMediaUploadPurpose("card_pool"), "card");
+  assert.equal(creatorMediaUploadPurpose("avatar"), "avatar");
+  assert.equal(creatorMediaUploadPurpose("banner"), "banner");
+});
+
+test("creator detail inherits actions_enabled from list when HF omits it", async () => {
+  const app = new Hono();
+  mountMiniAppRoutes(
+    app,
+    baseHubDeps({
+      creatorDetail: async () =>
+        normalizeCreatorCabinetDetail(
+          {
+            id: CREATOR_ID,
+            slug: "kira",
+            display_name: "Kira",
+            enabled: true,
+            version: 11,
+            created_at: "2026-11-02T00:00:00Z",
+            card_images: [{ key: "k1", url: "https://symbolicpleasures.com/media/creator-cards/a.jpeg" }],
+          },
+          { source: "hf", actionsEnabled: false }
+        ),
+      creators: async () => ({ ...CREATORS, actions_enabled: true }),
+    })
+  );
+  const validInit = signInitData({
+    auth_date: String(NOW_SEC),
+    user: JSON.stringify({ id: OWNER_ID, first_name: "Daniil" }),
+  });
+  const res = await app.request(`/webapp/api/creators/${CREATOR_ID}`, {
+    headers: { "X-Telegram-Init-Data": validInit },
+  });
+  assert.equal(res.status, 200);
+  const json = (await res.json()) as any;
+  assert.equal(json.ok, true);
+  assert.equal(json.creator.actions_enabled, true);
+  assert.equal(json.creator.card_images[0].key, "k1");
+});
+
+test("media upload endpoint proxies file to HF uploadMedia", async () => {
+  const seen: Array<{ kind: string; bytes: number; filename?: string }> = [];
+  const app = new Hono();
+  mountMiniAppRoutes(
+    app,
+    baseHubDeps({
+      creatorDetail: async () =>
+        normalizeCreatorCabinetDetail(
+          {
+            id: CREATOR_ID,
+            slug: "kira",
+            display_name: "Kira",
+            enabled: true,
+            version: 11,
+            created_at: "2026-11-02T00:00:00Z",
+            actions_enabled: true,
+          },
+          { source: "hf", actionsEnabled: true }
+        ),
+      uploadMedia: async (_owner, _id, input) => {
+        seen.push({ kind: input.kind, bytes: input.bytes.byteLength, filename: input.filename });
+        return { ok: true, storage_key: "creator_card/x/photo.jpg", url: "/media/creator-cards/x" };
+      },
+    })
+  );
+  const validInit = signInitData({
+    auth_date: String(NOW_SEC),
+    user: JSON.stringify({ id: OWNER_ID, first_name: "Daniil" }),
+  });
+  const fd = new FormData();
+  fd.append("kind", "card_pool");
+  fd.append("file", new Blob([Uint8Array.from([1, 2, 3, 4])], { type: "image/jpeg" }), "shot.jpg");
+  const res = await app.request(`/webapp/api/creators/${CREATOR_ID}/media/upload`, {
+    method: "POST",
+    headers: { "X-Telegram-Init-Data": validInit },
+    body: fd,
+  });
+  assert.equal(res.status, 200);
+  const json = (await res.json()) as any;
+  assert.equal(json.ok, true);
+  assert.equal(json.storage_key, "creator_card/x/photo.jpg");
+  assert.equal(json.kind, "card_pool");
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]?.kind, "card_pool");
+  assert.equal(seen[0]?.bytes, 4);
 });
 
 test("media handoff start endpoint arms bot session", async () => {

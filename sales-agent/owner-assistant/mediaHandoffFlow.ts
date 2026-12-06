@@ -39,10 +39,17 @@ function applyActionForKind(session: MediaHandoffSession): {
   if (session.kind === "banner") {
     return { action: "creator.media.set_banner", payload: { storage_key: key } };
   }
+  // Pool append uses set_avatar mode=append (HF rejects set_card_pool.append_key).
   if (session.kind === "avatar") {
-    return { action: "creator.media.set_avatar", payload: { storage_key: key } };
+    return {
+      action: "creator.media.set_avatar",
+      payload: { storage_key: key, mode: "replace" },
+    };
   }
-  return { action: "creator.media.set_card_pool", payload: { append_key: key } };
+  return {
+    action: "creator.media.set_avatar",
+    payload: { storage_key: key, mode: "append" },
+  };
 }
 
 async function downloadTelegramFile(

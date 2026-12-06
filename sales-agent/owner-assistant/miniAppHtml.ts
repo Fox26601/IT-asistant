@@ -1873,6 +1873,84 @@ export function renderOwnerMiniAppHtml(): string {
     }
   }
 
+  async function uploadPickedMedia(c, kind, file) {
+    const fd = new FormData();
+    fd.append("file", file, file.name || "photo.jpg");
+    fd.append("kind", kind);
+    const res = await fetch("/webapp/api/creators/" + encodeURIComponent(c.id) + "/media/upload", {
+      method: "POST",
+      headers: { "X-Telegram-Init-Data": initData },
+      body: fd,
+    });
+    let json = null;
+    try { json = await res.json(); } catch {}
+    if (!res.ok || !(json && json.ok && json.storage_key)) {
+      const msg = (json && (json.message || json.error)) || ("HTTP " + res.status);
+      throw new Error(typeof msg === "string" ? msg : "Не удалось загрузить фото.");
+    }
+    return json;
+  }
+
+  function pickMediaFile() {
+    return new Promise((resolve) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "image/jpeg,image/png,image/webp,image/gif";
+      input.style.display = "none";
+      const done = (file) => {
+        try { input.remove(); } catch {}
+        resolve(file || null);
+      };
+      input.onchange = () => done(input.files && input.files[0] ? input.files[0] : null);
+      input.oncancel = () => done(null);
+      document.body.appendChild(input);
+      input.click();
+    });
+  }
+
+  async function addMediaFromFile(c, kind) {
+    const flags = (state.boot && state.boot.flags) || {};
+    if (!(flags.assistant_enabled && c.actions_enabled)) {
+      notifyAlert("Запись выключена.");
+      return;
+    }
+    try {
+      const file = await pickMediaFile();
+      if (!file) return;
+      notifyAlert("Загружаю фото…");
+      const uploaded = await uploadPickedMedia(c, kind, file);
+      const isBanner = kind === "banner";
+      const confirmText = isBanner
+        ? "Поставить баннер для @" + c.slug + "?"
+        : "Добавить фото в пул @" + c.slug + "?";
+      const dangerOk = await typedConfirmDialog(
+        confirmText + "\\nСтарое изображение перестанет отдаваться по старому ключу.",
+        "@" + c.slug,
+        isBanner ? "Поставить баннер" : "Добавить фото"
+      );
+      if (!dangerOk) return;
+      if (isBanner) {
+        await runCreatorAction(
+          c,
+          "creator.media.set_banner",
+          { storage_key: uploaded.storage_key },
+          "Поставить баннер?",
+          "media"
+        );
+      } else {
+        await runCreatorAction(
+          c,
+          "creator.media.set_avatar",
+          { storage_key: uploaded.storage_key, mode: kind === "avatar" ? "replace" : "append" },
+          "Добавить фото?",
+          "media"
+        );
+      }
+    } catch (e) {
+      notifyAlert(e.message || "Не удалось добавить фото.");
+    }
+  }
+
   async function removeCardPoolKey(c, key) {
     const flags = (state.boot && state.boot.flags) || {};
     if (!(flags.assistant_enabled && c.actions_enabled)) {
@@ -1890,7 +1968,7 @@ export function renderOwnerMiniAppHtml(): string {
       await runCreatorAction(
         c,
         "creator.media.set_card_pool",
-        { keys: nextKeys, remove_key: key },
+        { keys: nextKeys },
         "Удалить фото?",
         "media"
       );
@@ -1941,6 +2019,9 @@ export function renderOwnerMiniAppHtml(): string {
         text: "Обложка случайная при каждом показе — без фиксированного primary.",
       }),
     ]);
+    if (!canEdit) {
+      poolCard.appendChild(el("div", { class: "muted", text: "Запись выключена" }));
+    }
     const grid = el("div", { class: "media-grid" });
     pool.forEach((item, idx) => {
       const slot = el("div", { class: "media-slot filled" });
@@ -1951,7 +2032,9 @@ export function renderOwnerMiniAppHtml(): string {
         slot.appendChild(
           el("button", {
             class: "slot-x",
+            type: "button",
             text: "×",
+            title: "Удалить",
             onclick: (e) => {
               e.stopPropagation();
               removeCardPoolKey(c, item.key);
@@ -1965,22 +2048,42 @@ export function renderOwnerMiniAppHtml(): string {
       grid.appendChild(
         el("button", {
           class: "media-slot add",
+          type: "button",
           text: "+ Добавить",
-          onclick: () => startMediaHandoff(c, "card_pool"),
+          onclick: () => addMediaFromFile(c, "card_pool"),
         })
       );
     }
     poolCard.appendChild(grid);
-    if (!pool.length && !(c.has_avatar || c.avatar_url)) {
+    if (!pool.length) {
       poolCard.appendChild(
-        el("div", { class: "muted", text: "Пул пуст — добавь до 5 фото или из каталога в админке." })
+        el("div", {
+          class: "muted",
+          text: canEdit
+            ? "Пул пуст — добавь до 5 фото (файл или из чата) либо из каталога в админке."
+            : "Пул пуст — добавь до 5 фото или из каталога в админке.",
+        })
       );
     }
-    if (!pool.length && (c.has_avatar || c.avatar_url)) {
-      poolCard.appendChild(el("div", { class: "muted", text: "Legacy аватар (до пула):" }));
-      const img = el("img", { class: "thumb", alt: "avatar" });
-      poolCard.appendChild(img);
-      attachAuthedThumb(img, "avatar", c.id, c.avatar_url);
+    if (canEdit) {
+      const row = el("div", { class: "row", style: "flex-wrap:wrap;gap:6px;margin-top:6px" });
+      if (pool.length < 5) {
+        row.appendChild(
+          el("button", {
+            class: "btn",
+            text: "Добавить",
+            onclick: () => addMediaFromFile(c, "card_pool"),
+          })
+        );
+        row.appendChild(
+          el("button", {
+            class: "btn secondary",
+            text: "Из чата",
+            onclick: () => startMediaHandoff(c, "card_pool"),
+          })
+        );
+      }
+      poolCard.appendChild(row);
     }
     wrap.appendChild(poolCard);
 
@@ -1998,6 +2101,13 @@ export function renderOwnerMiniAppHtml(): string {
         el("button", {
           class: "btn",
           text: c.has_banner || c.banner_url ? "Заменить баннер" : "Добавить баннер",
+          onclick: () => addMediaFromFile(c, "banner"),
+        })
+      );
+      row.appendChild(
+        el("button", {
+          class: "btn secondary",
+          text: "Из чата",
           onclick: () => startMediaHandoff(c, "banner"),
         })
       );
