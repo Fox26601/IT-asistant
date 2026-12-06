@@ -550,11 +550,56 @@ export function renderOwnerMiniAppHtml(): string {
     });
   }
 
+  /** Native Telegram alert; resolves when dismissed so follow-up UI is not swallowed. */
   function notifyAlert(message) {
-    if (tg && typeof tg.showAlert === "function") {
-      try { tg.showAlert(message); return; } catch {}
+    return new Promise((resolve) => {
+      if (tg && typeof tg.showAlert === "function") {
+        try {
+          tg.showAlert(String(message || ""), () => resolve());
+          return;
+        } catch {}
+      }
+      try { window.alert(String(message || "")); } catch {}
+      resolve();
+    });
+  }
+
+  /**
+   * In-app busy sheet for long work (upload). Never use tg.showAlert as a spinner —
+   * it stays until OK and blocks/queues later alerts + sheets (hang on «Загружаю фото…»).
+   */
+  function showBusySheet(message, opts) {
+    const onCancel = opts && typeof opts.onCancel === "function" ? opts.onCancel : null;
+    openSheet((box) => {
+      box.appendChild(
+        el("div", { class: "sheet-head" }, [
+          el("strong", { text: "Загрузка" }),
+          el("button", {
+            class: "btn secondary",
+            text: "Закрыть",
+            onclick: () => {
+              closeSheet();
+              if (onCancel) onCancel();
+            },
+          }),
+        ])
+      );
+      box.appendChild(
+        el("div", { class: "sheet-body" }, [
+          el("div", { text: message || "Загружаю…" }),
+          el("div", {
+            class: "muted",
+            text: "Подожди ответа или нажми «Закрыть», чтобы отменить.",
+          }),
+        ])
+      );
+    });
+    if (sheetBackdrop) {
+      sheetBackdrop.onclick = () => {
+        closeSheet();
+        if (onCancel) onCancel();
+      };
     }
-    window.alert(message);
   }
 
   function syncBackButton() {
@@ -1903,15 +1948,42 @@ export function renderOwnerMiniAppHtml(): string {
     }
   }
 
-  async function uploadPickedMedia(c, kind, file) {
+  async function uploadPickedMedia(c, kind, file, externalSignal) {
     const fd = new FormData();
     fd.append("file", file, file.name || "photo.jpg");
     fd.append("kind", kind);
-    const res = await fetch("/webapp/api/creators/" + encodeURIComponent(c.id) + "/media/upload", {
-      method: "POST",
-      headers: { "X-Telegram-Init-Data": initData },
-      body: fd,
-    });
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => {
+      try { ctrl.abort(); } catch {}
+    }, 55000);
+    if (externalSignal) {
+      if (externalSignal.aborted) ctrl.abort();
+      else {
+        externalSignal.addEventListener(
+          "abort",
+          () => {
+            try { ctrl.abort(); } catch {}
+          },
+          { once: true }
+        );
+      }
+    }
+    let res;
+    try {
+      res = await fetch("/webapp/api/creators/" + encodeURIComponent(c.id) + "/media/upload", {
+        method: "POST",
+        headers: { "X-Telegram-Init-Data": initData },
+        body: fd,
+        signal: ctrl.signal,
+      });
+    } catch (err) {
+      if (err && (err.name === "AbortError" || err.name === "TimeoutError")) {
+        throw new Error("Загрузка прервана или превысила лимит времени (55 с). Попробуй ещё раз или «Из чата».");
+      }
+      throw new Error((err && err.message) || "Сеть недоступна — не удалось загрузить фото.");
+    } finally {
+      clearTimeout(timer);
+    }
     let json = null;
     try { json = await res.json(); } catch {}
     if (!res.ok || !(json && json.ok && json.storage_key)) {
@@ -1940,14 +2012,39 @@ export function renderOwnerMiniAppHtml(): string {
 
   async function addMediaFromFile(c, kind) {
     if (!hubWritesEnabled(c)) {
-      notifyAlert(hubWriteGateLabel() + ".");
+      await notifyAlert(hubWriteGateLabel() + ".");
       return;
     }
+    let cancelled = false;
+    const ac = new AbortController();
     try {
       const file = await pickMediaFile();
       if (!file) return;
-      notifyAlert("Загружаю фото…");
-      const uploaded = await uploadPickedMedia(c, kind, file);
+      // Vercel serverless request body ~4.5 MiB — gate early with a clear path.
+      const maxMiniAppBytes = 4 * 1024 * 1024;
+      if (file.size > maxMiniAppBytes) {
+        await notifyAlert(
+          "Файл слишком большой для Mini App (макс 4 МБ). Сожми фото или нажми «Из чата»."
+        );
+        return;
+      }
+      if (file.type && !/^image\\/(jpeg|png|webp|gif)$/i.test(file.type)) {
+        await notifyAlert("Нужно изображение JPEG, PNG, WebP или GIF (не HEIC).");
+        return;
+      }
+      showBusySheet("Загружаю фото…", {
+        onCancel: () => {
+          cancelled = true;
+          try { ac.abort(); } catch {}
+        },
+      });
+      let uploaded;
+      try {
+        uploaded = await uploadPickedMedia(c, kind, file, ac.signal);
+      } finally {
+        closeSheet();
+      }
+      if (cancelled) return;
       const isBanner = kind === "banner";
       const confirmText = isBanner
         ? "Поставить баннер для @" + c.slug + "?"
@@ -1976,7 +2073,9 @@ export function renderOwnerMiniAppHtml(): string {
         );
       }
     } catch (e) {
-      notifyAlert(e.message || "Не удалось добавить фото.");
+      try { closeSheet(); } catch {}
+      if (cancelled || (e && e.name === "AbortError")) return;
+      await notifyAlert((e && e.message) || "Не удалось добавить фото.");
     }
   }
 

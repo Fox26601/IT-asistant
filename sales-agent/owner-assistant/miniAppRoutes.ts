@@ -510,8 +510,18 @@ export function mountMiniAppRoutes(app: Hono, overrides: Partial<MiniAppDeps> = 
       if (!bytes.byteLength) {
         return c.json({ ok: false, error: "bad_request", message: "Пустой файл." }, 400);
       }
-      if (bytes.byteLength > 16 * 1024 * 1024) {
-        return c.json({ ok: false, error: "bad_request", message: "Файл слишком большой (макс 16 МБ)." }, 400);
+      // Mini App → Vercel proxy body limit ~4.5 MiB; keep a hard 4 MiB gate with clear copy.
+      const maxMiniAppUpload = 4 * 1024 * 1024;
+      if (bytes.byteLength > maxMiniAppUpload) {
+        return c.json(
+          {
+            ok: false,
+            error: "bad_request",
+            message:
+              "Файл слишком большой для Mini App (макс 4 МБ). Сожми фото или используй «Из чата».",
+          },
+          400
+        );
       }
       const upload =
         auth.deps.uploadMedia ??
@@ -530,6 +540,31 @@ export function mountMiniAppRoutes(app: Hono, overrides: Partial<MiniAppDeps> = 
         kind,
       });
     } catch (err) {
+      if (err instanceof OwnerApiError) {
+        const status =
+          err.kind === "not_found"
+            ? 404
+            : err.kind === "auth"
+              ? 403
+              : err.kind === "write_disabled" ||
+                  err.kind === "disabled" ||
+                  err.kind === "not_configured"
+                ? 503
+                : err.kind === "bad_request"
+                  ? 400
+                  : err.kind === "invalid_transition" || err.kind === "state_conflict"
+                    ? 409
+                    : 502;
+        return c.json(
+          {
+            ok: false,
+            error: err.kind,
+            code: err.code || err.kind,
+            message: ownerApiErrorText(err),
+          },
+          status as 400
+        );
+      }
       return mapApiError(c, err);
     }
   });
