@@ -1416,7 +1416,7 @@ export function renderOwnerMiniAppHtml(): string {
             const base = (state.boot && state.boot.site_base) || "";
             const path = c.admin_path.startsWith("http")
               ? c.admin_path
-              : (base ? base.replace(/\/+$/, "") + c.admin_path : c.admin_path);
+              : (base ? base.replace(new RegExp("/+$"), "") + c.admin_path : c.admin_path);
             if (tg && typeof tg.openLink === "function" && path.startsWith("http")) {
               try { tg.openLink(path); return; } catch {}
             }
@@ -1823,7 +1823,7 @@ export function renderOwnerMiniAppHtml(): string {
   }
 
   function attachAuthedThumb(img, kind, creatorId, directUrl, poolIndex) {
-    if (directUrl && /^https?:\/\//i.test(directUrl)) {
+    if (directUrl && new RegExp("^https?://", "i").test(directUrl)) {
       img.src = directUrl;
       return;
     }
@@ -1849,7 +1849,7 @@ export function renderOwnerMiniAppHtml(): string {
     const base = (state.boot && state.boot.site_base) || "";
     return String(raw).startsWith("http")
       ? String(raw)
-      : (base ? base.replace(/\/+$/, "") + raw : String(raw));
+      : (base ? base.replace(new RegExp("/+$"), "") + raw : String(raw));
   }
 
   async function startMediaHandoff(c, kind) {
@@ -2119,7 +2119,7 @@ export function renderOwnerMiniAppHtml(): string {
     const base = (state.boot && state.boot.site_base) || "";
     const path = String(pathOrUrl).startsWith("http")
       ? String(pathOrUrl)
-      : (base ? base.replace(/\/+$/, "") + pathOrUrl : pathOrUrl);
+      : (base ? base.replace(new RegExp("/+$"), "") + pathOrUrl : pathOrUrl);
     if (tg && typeof tg.openLink === "function" && path.startsWith("http")) {
       try { tg.openLink(path); return; } catch {}
     }
@@ -3584,7 +3584,7 @@ export function renderOwnerMiniAppHtml(): string {
             const base = (state.boot && state.boot.site_base) || "";
             const path = c.admin_path.startsWith("http")
               ? c.admin_path
-              : (base ? base.replace(/\/+$/, "") + c.admin_path : c.admin_path);
+              : (base ? base.replace(new RegExp("/+$"), "") + c.admin_path : c.admin_path);
             if (tg && typeof tg.openLink === "function" && path.startsWith("http")) {
               try { tg.openLink(path); return; } catch {}
             }
