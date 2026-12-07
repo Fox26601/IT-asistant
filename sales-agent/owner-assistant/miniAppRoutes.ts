@@ -47,6 +47,11 @@ import {
   type SupportThreadDetail,
 } from "./ownerApi.js";
 import {
+  fetchAiEscalations,
+  type AiEscalation,
+} from "./aiOwnerApi.js";
+import { filterEscalations } from "./escalationCards.js";
+import {
   MEDIA_HANDOFF_CB,
   clearMediaHandoff,
   getMediaHandoff,
@@ -113,6 +118,10 @@ export type MiniAppDeps = {
   supportSummary(ownerId: string): Promise<SupportSummary>;
   supportThread(ownerId: string, threadId: string): Promise<SupportThreadDetail>;
   dispute(ownerId: string, id: string): Promise<OwnerDisputeStatus>;
+  aiEscalations(
+    ownerId: string,
+    limit?: number
+  ): Promise<{ items: AiEscalation[]; generatedAt: string }>;
   issue(ownerId: string, input: IssueActionInput): Promise<IssueActionResult>;
   step(ownerId: string, token: string, idemKey?: string): Promise<StepActionResult>;
   execute(ownerId: string, token: string, idemKey?: string): Promise<ExecuteActionResult>;
@@ -153,6 +162,7 @@ export function defaultMiniAppDeps(): MiniAppDeps {
     supportSummary: (id) => fetchSupportSummary(id),
     supportThread: (id, threadId) => fetchSupportThread(id, threadId),
     dispute: (id, disputeId) => fetchOwnerDispute(id, disputeId),
+    aiEscalations: (id, limit) => fetchAiEscalations(id, { limit: limit ?? 40 }),
     issue: (id, input) => issueOwnerAction(id, input),
     step: (id, token, idem) => stepOwnerAction(id, token, idem),
     execute: (id, token, idem) => executeOwnerAction(id, token, idem),
@@ -708,6 +718,25 @@ export function mountMiniAppRoutes(app: Hono, overrides: Partial<MiniAppDeps> = 
     }
     try {
       return c.json({ ok: true, dispute: await auth.deps.dispute(auth.ownerId, disputeId) });
+    } catch (err) {
+      return mapApiError(c, err);
+    }
+  });
+
+  app.get("/webapp/api/ai/escalations", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    try {
+      const limitRaw = Number(c.req.query("limit") || 40);
+      const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.trunc(limitRaw), 1), 100) : 40;
+      const { items, generatedAt } = await auth.deps.aiEscalations(auth.ownerId, limit);
+      const openItems = filterEscalations(items, "open", auth.ownerId);
+      return c.json({
+        ok: true,
+        items,
+        open_count: openItems.length,
+        generated_at: generatedAt,
+      });
     } catch (err) {
       return mapApiError(c, err);
     }

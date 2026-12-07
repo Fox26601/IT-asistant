@@ -73,6 +73,8 @@ export function renderOwnerMiniAppHtml(): string {
       flex-direction: column;
       gap: 8px;
     }
+    .card.tap { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+    .card.tap:active { opacity: 0.88; }
     .kpi-label { font-size: 12px; color: var(--hint); }
     .kpi-val { font-size: 19px; font-weight: 700; }
     .kpi-sub { font-size: 11px; color: var(--hint); }
@@ -348,6 +350,10 @@ export function renderOwnerMiniAppHtml(): string {
   const initialTab = ["digest", "orders", "queue", "support", "system"].includes(params.get("tab"))
     ? params.get("tab")
     : "digest";
+  const queueParam = (params.get("queue") || "").trim().toLowerCase();
+  const sectionParam = (params.get("section") || "").trim().toLowerCase();
+  const initialQueuePanel =
+    queueParam === "ai" || (!params.get("creator") && sectionParam === "ai") ? "ai" : "ops";
   const HUB_SECTIONS = [
     { id: "overview", label: "Обзор" },
     { id: "profile", label: "Профиль" },
@@ -379,6 +385,10 @@ export function renderOwnerMiniAppHtml(): string {
     status: "all",
     query: "",
     creatorState: "pending",
+    queuePanel: initialQueuePanel,
+    aiFilter: "open",
+    aiEscalations: null,
+    aiOpenCount: null,
     boot: null,
     digest: null,
     orders: null,
@@ -931,6 +941,7 @@ export function renderOwnerMiniAppHtml(): string {
     }
 
     const stuckTotal = (d.stuck.bookings || 0) + (d.stuck.customs || 0) + (d.stuck.physical || 0);
+    const aiCountLabel = state.aiOpenCount == null ? "—" : String(state.aiOpenCount);
     mainEl.appendChild(
       el("div", { class: "grid" }, [
         el("div", { class: "card" }, [
@@ -952,6 +963,20 @@ export function renderOwnerMiniAppHtml(): string {
           el("div", { class: "kpi-label", text: "Упавшие задачи" }),
           el("div", { class: "kpi-val", text: String(d.dead_letter_jobs || 0) }),
           el("div", { class: "kpi-sub", text: state.period === "weekly" && d.previous ? "Пред. нед: " + d.previous.count : "Очередь OK" }),
+        ]),
+        el("div", {
+          class: "card tap",
+          role: "button",
+          tabindex: "0",
+          onclick: () => { goToAiQueue(); },
+        }, [
+          el("div", { class: "kpi-label", text: "AI эскалации" }),
+          el("div", {
+            class: "kpi-val",
+            text: aiCountLabel,
+            style: state.aiOpenCount > 0 ? "color: var(--warn)" : undefined,
+          }),
+          el("div", { class: "kpi-sub", text: "Открытые · Очередь → AI" }),
         ]),
       ])
     );
@@ -1136,7 +1161,178 @@ export function renderOwnerMiniAppHtml(): string {
     });
   }
 
+  async function goToAiQueue() {
+    state.tab = "queue";
+    state.queuePanel = "ai";
+    document.querySelectorAll(".tab-btn").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-tab") === "queue");
+    });
+    haptic("impact", "light");
+    closeDrawer();
+    await loadTabData("queue");
+  }
+
+  function escShortLabel(id) {
+    const clean = String(id || "").replace(/[^A-Za-z0-9_-]/g, "");
+    return clean.length > 6 ? "ESC-" + clean.slice(-6) : "ESC-" + (clean || "?");
+  }
+
+  function filterAiEscalationsClient(items, filter) {
+    const list = Array.isArray(items) ? items : [];
+    const now = Date.now();
+    switch (filter) {
+      case "hot":
+        return list.filter((e) => (Number(e.occurrences) || 0) >= 3);
+      case "snoozed":
+        return list.filter((e) => e.snooze_until && Date.parse(e.snooze_until) > now);
+      case "human":
+        return list.filter((e) => e.human_active);
+      case "done":
+        return list.filter((e) => e.status === "answered" || e.status === "dismissed" || e.resolved_reason);
+      case "open":
+      default:
+        return list.filter(
+          (e) =>
+            e.status === "open" &&
+            !(e.snooze_until && Date.parse(e.snooze_until) > now)
+        );
+    }
+  }
+
+  function openAiEscalationDrawer(esc) {
+    haptic("impact", "light");
+    openDrawer((box) => {
+      const badges = [];
+      if (esc.priority === 0) badges.push("P0");
+      else if (esc.priority >= 2) badges.push("P2");
+      else badges.push("P1");
+      if ((Number(esc.occurrences) || 0) >= 3) badges.push("Hot ×" + esc.occurrences);
+      if (esc.human_active) badges.push("Human");
+      box.appendChild(
+        el("div", { class: "row" }, [
+          el("strong", { text: "🚨 " + escShortLabel(esc.id) }),
+          el("button", { class: "btn secondary", text: "Закрыть", onclick: closeDrawer }),
+        ])
+      );
+      box.appendChild(
+        el("div", { class: "card" }, [
+          el("div", { class: "row" }, [
+            el("span", { class: "badge", text: badges.join(" · ") || esc.status || "—" }),
+            el("span", { class: "mono muted", text: esc.status || "—" }),
+          ]),
+          el("div", { class: "kpi-label", text: "Тема" }),
+          el("div", { text: esc.topic || "—" }),
+          el("div", { class: "kpi-label", text: "Вопрос" }),
+          el("div", { text: esc.question || "—" }),
+          el("div", { class: "kpi-label", text: "Предложенный ответ" }),
+          el("div", { text: esc.proposed_answer || esc.answer_text || "—" }),
+          esc.context_excerpt
+            ? el("div", { class: "muted", text: esc.context_excerpt })
+            : null,
+          el("div", {
+            class: "muted",
+            text: "Действия approve / dismiss / handoff — в боте: /escalation " + escShortLabel(esc.id),
+          }),
+        ])
+      );
+    });
+  }
+
+  function renderAiQueuePanel() {
+    const filters = [
+      { id: "open", label: "Open" },
+      { id: "hot", label: "Hot" },
+      { id: "snoozed", label: "Snoozed" },
+      { id: "human", label: "Human" },
+      { id: "done", label: "Done" },
+    ];
+    mainEl.appendChild(
+      el("div", { class: "chips scroll" },
+        filters.map((f) =>
+          el("button", {
+            class: "chip" + (state.aiFilter === f.id ? " active" : ""),
+            text: f.label,
+            onclick: () => {
+              state.aiFilter = f.id;
+              renderCurrent();
+            },
+          })
+        )
+      )
+    );
+
+    const items = filterAiEscalationsClient(state.aiEscalations, state.aiFilter);
+    const card = el("div", { class: "card" }, [
+      el("div", { class: "row" }, [
+        el("strong", { text: "🚨 AI эскалации" }),
+        el("span", {
+          class: "badge " + (state.aiOpenCount > 0 ? "warn" : "ok"),
+          text: state.aiOpenCount == null ? "—" : String(state.aiOpenCount) + " open",
+        }),
+      ]),
+    ]);
+    if (!state.aiEscalations) {
+      card.appendChild(el("div", { class: "muted", text: "Загрузка эскалаций…" }));
+    } else if (!items.length) {
+      card.appendChild(
+        el("div", {
+          class: "muted",
+          text: state.aiFilter === "open" ? "Очередь пуста — AI справляется" : "Нет элементов для фильтра.",
+        })
+      );
+    } else {
+      items.forEach((esc) => {
+        card.appendChild(
+          el("div", {
+            class: "list-item",
+            onclick: () => openAiEscalationDrawer(esc),
+          }, [
+            el("div", { class: "row" }, [
+              el("strong", { text: escShortLabel(esc.id) }),
+              el("span", {
+                class: "badge " + (esc.priority === 0 ? "danger" : (Number(esc.occurrences) || 0) >= 3 ? "warn" : ""),
+                text: esc.status + (esc.occurrences > 1 ? " · ×" + esc.occurrences : ""),
+              }),
+            ]),
+            el("div", { text: esc.topic || "Без темы" }),
+            el("div", {
+              class: "muted",
+              text: (esc.question || "").slice(0, 120) || "—",
+            }),
+          ])
+        );
+      });
+    }
+    mainEl.appendChild(card);
+  }
+
   function renderQueueTab() {
+    mainEl.appendChild(
+      el("div", { class: "chips" }, [
+        el("button", {
+          class: "chip" + (state.queuePanel !== "ai" ? " active" : ""),
+          text: "Операции",
+          onclick: () => {
+            state.queuePanel = "ops";
+            renderCurrent();
+          },
+        }),
+        el("button", {
+          class: "chip" + (state.queuePanel === "ai" ? " active" : ""),
+          text: "AI" + (state.aiOpenCount != null ? " · " + state.aiOpenCount : ""),
+          onclick: async () => {
+            state.queuePanel = "ai";
+            await loadTabData("queue");
+          },
+        }),
+      ])
+    );
+
+    if (state.queuePanel === "ai") {
+      renderAiQueuePanel();
+      return;
+    }
+
     const flags = (state.boot && state.boot.flags) || {};
     const stuck = state.boot && state.boot.stuck;
     if (stuck) {
@@ -4469,12 +4665,25 @@ export function renderOwnerMiniAppHtml(): string {
     else renderSystemTab();
   }
 
+  async function loadAiEscalationsSoft() {
+    try {
+      const ai = await api("/webapp/api/ai/escalations");
+      state.aiEscalations = Array.isArray(ai.items) ? ai.items : [];
+      state.aiOpenCount = typeof ai.open_count === "number" ? ai.open_count : state.aiEscalations.length;
+    } catch {
+      /* fail-closed: keep panel usable, show em dash / empty list */
+      state.aiOpenCount = null;
+      if (!Array.isArray(state.aiEscalations)) state.aiEscalations = [];
+    }
+  }
+
   async function loadTabData(tab) {
     state.error = "";
     try {
       if (tab === "digest") {
         const res = await api("/webapp/api/digest?period=" + state.period);
         state.digest = res.digest;
+        await loadAiEscalationsSoft();
       } else if (tab === "orders") {
         const q = new URLSearchParams();
         if (state.kind !== "all") q.set("kind", state.kind);
@@ -4483,12 +4692,17 @@ export function renderOwnerMiniAppHtml(): string {
         const res = await api("/webapp/api/orders?" + q.toString());
         state.orders = res.items || [];
       } else if (tab === "queue") {
-        const [mod, cr] = await Promise.all([
-          api("/webapp/api/moderation"),
-          api("/webapp/api/creators?state=" + state.creatorState),
-        ]);
-        state.moderation = mod.queue;
-        state.creators = cr.creators;
+        if (state.queuePanel === "ai") {
+          await loadAiEscalationsSoft();
+        } else {
+          const [mod, cr] = await Promise.all([
+            api("/webapp/api/moderation"),
+            api("/webapp/api/creators?state=" + state.creatorState),
+          ]);
+          state.moderation = mod.queue;
+          state.creators = cr.creators;
+          await loadAiEscalationsSoft();
+        }
       } else if (tab === "support") {
         const res = await api("/webapp/api/support");
         state.support = res.summary;

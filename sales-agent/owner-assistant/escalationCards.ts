@@ -315,7 +315,7 @@ export async function buildEscalationCard(
     );
     kb.text("🔄", await opts.bind({ a: "page", f: opts.filter, s: opts.sort, p: page }));
     if (opts.publicBaseUrl) {
-      const url = resolveMiniAppUrl(opts.publicBaseUrl, { tab: "queue" });
+      const url = resolveMiniAppUrl(opts.publicBaseUrl, { tab: "queue", queue: "ai" });
       if (url) kb.row().webApp("📱 Панель", url);
     }
   }
