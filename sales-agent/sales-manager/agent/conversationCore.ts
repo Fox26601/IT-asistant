@@ -5,6 +5,7 @@
  */
 import { handleUserTurn } from "./dialogue.js";
 import type { Session } from "../db/sessions.js";
+import type { EscalationAttribution } from "../../shared/security/clientIp.js";
 
 export type ConversationChannel = "telegram" | "web" | "voice";
 
@@ -12,6 +13,8 @@ export type ConversationTurnInput = {
   session: Session;
   userText: string;
   channel: ConversationChannel;
+  /** Buyer attribution forwarded into HF AI escalations (IP / telegram id). */
+  attribution?: EscalationAttribution;
   /** Voice-only metadata; ignored by non-voice channels. */
   voice?: {
     callId?: string;
@@ -35,7 +38,10 @@ export async function handleConversationTurn(
   input: ConversationTurnInput
 ): Promise<ConversationTurnResult> {
   const text = String(input.userText || "").trim();
-  const result = await handleUserTurn(input.session, text);
+  const result = await handleUserTurn(input.session, text, {
+    ...input.attribution,
+    channel: input.attribution?.channel || input.channel,
+  });
   return {
     replyText: result.reply,
     session: result.session,

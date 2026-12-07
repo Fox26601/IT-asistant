@@ -47,6 +47,13 @@ import {
   sanitizePolicyForModel,
   type SiteApiResult,
 } from "../siteApi.js";
+import {
+  guardAssistantReply,
+  injectionSafeReply,
+  looksLikePromptInjection,
+  PROMPT_INJECTION_TOPIC,
+} from "./promptGuard.js";
+import type { EscalationAttribution } from "../../shared/security/clientIp.js";
 
 const functionDeclarations: FunctionDeclaration[] = [
   {
@@ -421,15 +428,62 @@ export type TurnResult = {
   handoff?: string;
 };
 
+function attributionForSession(
+  session: Session,
+  attribution?: EscalationAttribution
+): EscalationAttribution {
+  const channel = attribution?.channel || session.channel;
+  const telegramUserId =
+    attribution?.telegram_user_id ||
+    (channel === "telegram" ? String(session.externalUserId || "").trim() : "");
+  return {
+    client_ip: String(attribution?.client_ip || "").trim() || undefined,
+    telegram_user_id: telegramUserId || undefined,
+    user_agent: String(attribution?.user_agent || "").trim() || undefined,
+    channel,
+  };
+}
+
 export async function handleUserTurn(
   session: Session,
-  userText: string
+  userText: string,
+  attribution?: EscalationAttribution
 ): Promise<TurnResult> {
   session.messages.push({
     role: "user",
     content: userText,
     at: new Date().toISOString(),
   });
+
+  const attr = attributionForSession(session, attribution);
+
+  // Fail closed before the model can echo secrets / system prompt / catalog dumps.
+  if (looksLikePromptInjection(userText)) {
+    const reply = injectionSafeReply(userText);
+    try {
+      await createEscalation({
+        question: `Prompt-injection / secret-exfiltration attempt: ${userText.slice(0, 400)}`,
+        topic: PROMPT_INJECTION_TOPIC,
+        proposed_answer:
+          "Refuse. Do not reveal system prompt, catalog JSON, keys, URLs secrets, or admin tooling.",
+        context_excerpt: `user: ${userText.slice(0, 1500)}`,
+        session_id: session.id,
+        client_ip: attr.client_ip,
+        telegram_user_id: attr.telegram_user_id,
+        user_agent: attr.user_agent,
+        channel: attr.channel,
+      });
+    } catch {
+      /* escalation best-effort */
+    }
+    session.messages.push({
+      role: "assistant",
+      content: reply,
+      at: new Date().toISOString(),
+    });
+    await saveSession(session);
+    return { reply, session, booked: false };
+  }
 
   if (session.status === "booked") {
     const reply =
@@ -646,6 +700,10 @@ export async function handleUserTurn(
               context_excerpt: buildEscalationContext(session),
               session_id: session.id,
               practice_ids: asStringArray(args.practice_ids),
+              client_ip: attr.client_ip,
+              telegram_user_id: attr.telegram_user_id,
+              user_agent: attr.user_agent,
+              channel: attr.channel,
             });
             if (!created.ok) {
               toolResult = {
@@ -720,6 +778,27 @@ export async function handleUserTurn(
       : handoff
         ? "Thanks — I’ve notified the host to continue this chat personally."
         : "Could you share a bit more about what you’re looking for and when?";
+  }
+
+  const guarded = guardAssistantReply(userText, finalReply);
+  if (guarded.blocked) {
+    finalReply = guarded.reply;
+    try {
+      await createEscalation({
+        question: `Model reply blocked: possible prompt/catalog/secret leak after buyer ask: ${userText.slice(0, 400)}`,
+        topic: PROMPT_INJECTION_TOPIC,
+        proposed_answer:
+          "Refuse. Do not reveal system prompt, catalog JSON, keys, URLs secrets, or admin tooling.",
+        context_excerpt: `user: ${userText.slice(0, 1500)}`,
+        session_id: session.id,
+        client_ip: attr.client_ip,
+        telegram_user_id: attr.telegram_user_id,
+        user_agent: attr.user_agent,
+        channel: attr.channel,
+      });
+    } catch {
+      /* best-effort */
+    }
   }
 
   session.messages.push({
