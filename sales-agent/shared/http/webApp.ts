@@ -45,6 +45,7 @@ import {
 } from "../security/webhookAuth.js";
 import { clientKey, rateLimit } from "../security/rateLimit.js";
 import { redactSecrets, safeErrorDetail } from "../security/redact.js";
+import { clientIpFromHeaders } from "../security/clientIp.js";
 
 /** In-process ops-alert dedupe: fingerprint → last sent ms. */
 const opsAlertDedupe = new Map<string, number>();
@@ -71,6 +72,10 @@ type LeadBody = {
   buyer_gender?: string;
   buyer_gender_custom?: string;
   booking?: BookingInbound;
+  /** Optional buyer IP forwarded by HornyFans (preferred over proxy hop). */
+  client_ip?: string;
+  user_agent?: string;
+  telegram_user_id?: string;
 };
 
 function handoffUrl(sessionId: string): string | undefined {
@@ -540,11 +545,22 @@ export function createWebApp(deps: { renderEvidence?: DisputeRendererDeps } = {}
       ];
 
       const seed = seedParts.filter(Boolean).join("\n");
+      const clientIp =
+        String(body.client_ip || "").trim() ||
+        clientIpFromHeaders((n) => c.req.header(n));
+      const userAgent =
+        String(body.user_agent || "").trim() ||
+        String(c.req.header("user-agent") || "").trim();
 
       let assistantReply = "";
       let dialogueError: string | undefined;
       try {
-        const turn = await handleUserTurn(session, seed);
+        const turn = await handleUserTurn(session, seed, {
+          channel: "web",
+          client_ip: clientIp || undefined,
+          user_agent: userAgent || undefined,
+          telegram_user_id: String(body.telegram_user_id || "").trim() || undefined,
+        });
         assistantReply = turn.reply;
       } catch (err) {
         console.error("[web lead dialogue]", redactSecrets(err));
@@ -602,9 +618,21 @@ export function createWebApp(deps: { renderEvidence?: DisputeRendererDeps } = {}
       return c.json({ error: "rate_limited" }, 429);
     }
     if (!authorizeSiteWebhookSecret(c)) return unauthorized(c);
-    let body: { sessionId?: string; message?: string } = {};
+    let body: {
+      sessionId?: string;
+      message?: string;
+      client_ip?: string;
+      user_agent?: string;
+      telegram_user_id?: string;
+    } = {};
     try {
-      body = (await c.req.json()) as { sessionId?: string; message?: string };
+      body = (await c.req.json()) as {
+        sessionId?: string;
+        message?: string;
+        client_ip?: string;
+        user_agent?: string;
+        telegram_user_id?: string;
+      };
     } catch {
       return c.json({ error: "invalid json" }, 400);
     }
@@ -614,7 +642,18 @@ export function createWebApp(deps: { renderEvidence?: DisputeRendererDeps } = {}
     const session = await getSessionById(body.sessionId);
     if (!session) return c.json({ error: "session not found" }, 404);
     try {
-      const turn = await handleUserTurn(session, body.message.trim());
+      const clientIp =
+        String(body.client_ip || "").trim() ||
+        clientIpFromHeaders((n) => c.req.header(n));
+      const userAgent =
+        String(body.user_agent || "").trim() ||
+        String(c.req.header("user-agent") || "").trim();
+      const turn = await handleUserTurn(session, body.message.trim(), {
+        channel: "web",
+        client_ip: clientIp || undefined,
+        user_agent: userAgent || undefined,
+        telegram_user_id: String(body.telegram_user_id || "").trim() || undefined,
+      });
       return c.json({
         ok: true,
         reply: turn.reply,

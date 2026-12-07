@@ -57,54 +57,67 @@ export function memoryAiFlowStore(): AiFlowStore & { rows: Map<string, AiFlowSta
 
 export const pgAiFlowStore: AiFlowStore = {
   async get(ownerId) {
-    await ensureSchema();
-    const rows = (await getSql()`
-      SELECT owner_id, kind, payload_json, expires_at
-      FROM owner_flow_state
-      WHERE owner_id = ${ownerId} AND expires_at > NOW()
-      LIMIT 1
-    `) as Array<{
-      owner_id: string;
-      kind: string;
-      payload_json: unknown;
-      expires_at: string;
-    }>;
-    const r = rows[0];
-    if (!r) return null;
-    const payload =
-      typeof r.payload_json === "string"
-        ? (JSON.parse(r.payload_json) as Record<string, unknown>)
-        : ((r.payload_json as Record<string, unknown>) ?? {});
-    return {
-      ownerId: r.owner_id,
-      kind: r.kind as AiFlowKind,
-      payload,
-      expiresAt: Date.parse(r.expires_at),
-    };
+    try {
+      await ensureSchema();
+      const rows = (await getSql()`
+        SELECT owner_id, kind, payload_json, expires_at
+        FROM owner_flow_state
+        WHERE owner_id = ${ownerId} AND expires_at > NOW()
+        LIMIT 1
+      `) as Array<{
+        owner_id: string;
+        kind: string;
+        payload_json: unknown;
+        expires_at: string;
+      }>;
+      const r = rows[0];
+      if (!r) return null;
+      const payload =
+        typeof r.payload_json === "string"
+          ? (JSON.parse(r.payload_json) as Record<string, unknown>)
+          : ((r.payload_json as Record<string, unknown>) ?? {});
+      return {
+        ownerId: r.owner_id,
+        kind: r.kind as AiFlowKind,
+        payload,
+        expiresAt: Date.parse(r.expires_at),
+      };
+    } catch {
+      // Fail closed: no active flow → do not block owner/sales dialogue.
+      return null;
+    }
   },
   async set(state) {
-    await ensureSchema();
-    const expiresIso = new Date(state.expiresAt).toISOString();
-    const payloadJson = JSON.stringify(state.payload);
-    await getSql()`
-      INSERT INTO owner_flow_state (owner_id, kind, payload_json, expires_at, updated_at)
-      VALUES (
-        ${state.ownerId},
-        ${state.kind},
-        ${payloadJson},
-        ${expiresIso},
-        NOW()
-      )
-      ON CONFLICT (owner_id) DO UPDATE SET
-        kind = EXCLUDED.kind,
-        payload_json = EXCLUDED.payload_json,
-        expires_at = EXCLUDED.expires_at,
-        updated_at = NOW()
-    `;
+    try {
+      await ensureSchema();
+      const expiresIso = new Date(state.expiresAt).toISOString();
+      const payloadJson = JSON.stringify(state.payload);
+      await getSql()`
+        INSERT INTO owner_flow_state (owner_id, kind, payload_json, expires_at, updated_at)
+        VALUES (
+          ${state.ownerId},
+          ${state.kind},
+          ${payloadJson},
+          ${expiresIso},
+          NOW()
+        )
+        ON CONFLICT (owner_id) DO UPDATE SET
+          kind = EXCLUDED.kind,
+          payload_json = EXCLUDED.payload_json,
+          expires_at = EXCLUDED.expires_at,
+          updated_at = NOW()
+      `;
+    } catch {
+      /* best-effort */
+    }
   },
   async clear(ownerId) {
-    await ensureSchema();
-    await getSql()`DELETE FROM owner_flow_state WHERE owner_id = ${ownerId}`;
+    try {
+      await ensureSchema();
+      await getSql()`DELETE FROM owner_flow_state WHERE owner_id = ${ownerId}`;
+    } catch {
+      /* best-effort */
+    }
   },
 };
 

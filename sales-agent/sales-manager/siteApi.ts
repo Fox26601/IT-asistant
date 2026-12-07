@@ -176,6 +176,11 @@ export type EscalationCreateInput = {
   context_excerpt?: string;
   session_id: string;
   practice_ids?: string[];
+  /** Buyer / caller attribution for HF ban + forensics (fail-open if HF ignores). */
+  client_ip?: string;
+  telegram_user_id?: string;
+  user_agent?: string;
+  channel?: string;
 };
 
 export type EscalationStatusRow = {
@@ -213,6 +218,47 @@ export async function escalationsAvailable(): Promise<boolean> {
   return final;
 }
 
+/** Build body + headers for HF escalation create (attribution for IP bans). */
+export function buildEscalationCreatePayload(input: EscalationCreateInput): {
+  headers: Record<string, string>;
+  body: Record<string, unknown>;
+} {
+  const clientIp = String(input.client_ip || "").trim();
+  const telegramUserId = String(input.telegram_user_id || "").trim();
+  const userAgent = String(input.user_agent || "").trim();
+  const channel = String(input.channel || "").trim();
+  const headers: Record<string, string> = {};
+  // HF stores these for permanent IP bans + attacker identity (HOR-96).
+  if (clientIp) {
+    headers["X-Client-IP"] = clientIp;
+    headers["X-Forwarded-For"] = clientIp;
+  }
+  if (telegramUserId) {
+    headers["X-Telegram-User-Id"] = telegramUserId;
+  }
+  if (userAgent) {
+    headers["X-Client-User-Agent"] = userAgent.slice(0, 512);
+  }
+  if (channel) {
+    headers["X-Client-Channel"] = channel.slice(0, 32);
+  }
+  return {
+    headers,
+    body: {
+      question: input.question,
+      topic: input.topic || "",
+      proposed_answer: input.proposed_answer || "",
+      context_excerpt: input.context_excerpt || "",
+      session_id: input.session_id,
+      practice_ids: input.practice_ids || [],
+      ...(clientIp ? { client_ip: clientIp } : {}),
+      ...(telegramUserId ? { telegram_user_id: telegramUserId } : {}),
+      ...(userAgent ? { user_agent: userAgent } : {}),
+      ...(channel ? { channel } : {}),
+    },
+  };
+}
+
 export async function createEscalation(
   input: EscalationCreateInput
 ): Promise<SiteApiResult> {
@@ -220,16 +266,11 @@ export async function createEscalation(
   if (!available) {
     return { ok: false, status: 404, error: "not_available" };
   }
+  const { headers, body } = buildEscalationCreatePayload(input);
   return siteFetch("/api/sales-agent/escalations", {
     method: "POST",
-    body: JSON.stringify({
-      question: input.question,
-      topic: input.topic || "",
-      proposed_answer: input.proposed_answer || "",
-      context_excerpt: input.context_excerpt || "",
-      session_id: input.session_id,
-      practice_ids: input.practice_ids || [],
-    }),
+    headers,
+    body: JSON.stringify(body),
   });
 }
 

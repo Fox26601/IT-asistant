@@ -197,6 +197,10 @@ export async function handleVoiceTurn(
     session,
     userText: String(body.transcript || ""),
     channel: "voice",
+    attribution: {
+      channel: "voice",
+      // Voice carriers rarely give public IP; phone E.164 is in session.externalUserId.
+    },
     voice: {
       callId,
       asrConfidence: body.asr_confidence,

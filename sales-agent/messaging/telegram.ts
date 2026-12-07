@@ -337,7 +337,11 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
     }
     const result = await handleUserTurn(
       session,
-      "Client opened the bot with /start. Greet briefly and start qualifying their booking needs."
+      "Client opened the bot with /start. Greet briefly and start qualifying their booking needs.",
+      {
+        channel: "telegram",
+        telegram_user_id: userId,
+      }
     );
     await ctx.reply(result.reply);
   };
@@ -735,7 +739,11 @@ async function processText(ctx: Context, text: string) {
     if (ctx.chat?.id) {
       await ctx.api.sendChatAction(ctx.chat.id, "typing");
     }
-    const result = await handleUserTurn(session, text);
+    const result = await handleUserTurn(session, text, {
+      channel: "telegram",
+      telegram_user_id: userId,
+      // Telegram Bot API does not expose end-user IP to bots.
+    });
     await ctx.reply(result.reply);
   } catch (err) {
     console.error("[telegram turn]", redactSecrets(err));
