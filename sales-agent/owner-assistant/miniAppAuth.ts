@@ -132,6 +132,8 @@ export type MiniAppDeepLinkOpts = {
   creator?: string;
   /** Hub section chip: overview|profile|media|booking|customs|live|wallet|earnings */
   section?: string;
+  /** Queue panel: ops (default) | ai */
+  queue?: string;
 };
 
 /** Returns HTTPS origin if suitable for Telegram WebApp buttons/menu, else null. */
@@ -148,5 +150,6 @@ export function resolveMiniAppUrl(
   if (opts.tab) url.searchParams.set("tab", opts.tab);
   if (opts.creator) url.searchParams.set("creator", opts.creator);
   if (opts.section) url.searchParams.set("section", opts.section);
+  if (opts.queue) url.searchParams.set("queue", opts.queue);
   return url.toString();
 }

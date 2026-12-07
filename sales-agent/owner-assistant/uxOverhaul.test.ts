@@ -115,6 +115,10 @@ test("verifyTelegramInitData validates HMAC, freshness, bot flag, and owner allo
 
 test("resolveMiniAppUrl accepts public HTTPS and rejects localhost/http", () => {
   assert.equal(resolveMiniAppUrl("https://bot.example.com/", "orders"), "https://bot.example.com/owner-app?tab=orders");
+  assert.equal(
+    resolveMiniAppUrl("https://bot.example.com/", { tab: "queue", queue: "ai" }),
+    "https://bot.example.com/owner-app?tab=queue&queue=ai"
+  );
   assert.equal(resolveMiniAppUrl("http://bot.example.com"), null);
   assert.equal(resolveMiniAppUrl("https://localhost:3000"), null);
 });
@@ -172,6 +176,50 @@ test("Mini App routes enforce initData auth, proxy reads, and gate writes throug
       voice_tickets_open: 0,
       voice_tickets: [],
     }),
+    aiEscalations: async (_id, limit) => {
+      calls.push(`aiEscalations:${limit ?? 40}`);
+      return {
+        generatedAt: "2026-12-07T10:00:00Z",
+        items: [
+          {
+            id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+            status: "open",
+            question: "How much for custom?",
+            topic: "price",
+            context_excerpt: "",
+            proposed_answer: "See menu",
+            answer_text: "",
+            priority: 1,
+            occurrences: 2,
+            last_seen_at: "2026-12-07T09:00:00Z",
+            human_active: false,
+            kind: "normal",
+            snooze_until: null,
+            muted_until: null,
+            awaiting_redraft: false,
+            resolved_reason: "",
+          },
+          {
+            id: "ffffffff-1111-4222-8333-444444444444",
+            status: "open",
+            question: "snoozed",
+            topic: "noise",
+            context_excerpt: "",
+            proposed_answer: "",
+            answer_text: "",
+            priority: 1,
+            occurrences: 1,
+            last_seen_at: "2026-12-07T08:00:00Z",
+            human_active: false,
+            kind: "normal",
+            snooze_until: "2099-01-01T00:00:00Z",
+            muted_until: null,
+            awaiting_redraft: false,
+            resolved_reason: "",
+          },
+        ],
+      };
+    },
     orders: async (_id, q) => {
       calls.push(`orders:${q.kind ?? "all"}:${q.status ?? "all"}`);
       return [{
@@ -293,6 +341,23 @@ test("Mini App routes enforce initData auth, proxy reads, and gate writes throug
     body: JSON.stringify({ action: "support.reply_chat", object_type: "support_thread", object_id: "t1" }),
   });
   assert.equal(mailBlocked.status, 403);
+
+  // AI escalations list for Mini App Сводка / Очередь→AI
+  const aiEsc = await app.request("/webapp/api/ai/escalations", {
+    headers: { "X-Telegram-Init-Data": validInit },
+  });
+  assert.equal(aiEsc.status, 200);
+  const aiJson = (await aiEsc.json()) as any;
+  assert.equal(aiJson.ok, true);
+  assert.equal(aiJson.open_count, 1);
+  assert.equal(aiJson.items.length, 2);
+  assert.ok(calls.includes("aiEscalations:40"));
+
+  assert.ok(html.includes("AI эскалации"), "digest KPI for open AI escalations");
+  assert.ok(html.includes("Очередь → AI"), "KPI subtitle navigates to queue AI");
+  assert.ok(html.includes("/webapp/api/ai/escalations"), "client loads AI escalations API");
+  assert.ok(html.includes('queuePanel === "ai"') || html.includes("queuePanel === 'ai'"), "queue AI panel branch");
+  assert.ok(html.includes("goToAiQueue"), "digest card navigates to AI queue");
 });
 
 test("buildOrdersView escapes HTML, masks customer in spoiler, and respects 64-byte callback limit", () => {
