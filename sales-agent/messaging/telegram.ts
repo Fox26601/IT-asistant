@@ -105,6 +105,27 @@ import {
   handleMediaHandoffCallback,
   handleMediaHandoffPhoto,
 } from "../owner-assistant/mediaHandoffFlow.js";
+import {
+  defaultOwnerAiEscDeps,
+  handleAiAuditCommand,
+  handleAiSettingsCommand,
+  handleAiTemplatesCommand,
+  handleEscalationCallback,
+  handleEscalationCommand,
+  handleEscalationsCommand,
+  handleEscalationTextFlow,
+  type OwnerAiEscDeps,
+} from "../owner-assistant/escalationFlow.js";
+import {
+  defaultOwnerAiRulesDeps,
+  handleAiRuleCommand,
+  handleAiRulesCommand,
+  handleAiTestCommand,
+  handleRulesCallback,
+  handleRulesDocument,
+  handleRulesTextFlow,
+  type OwnerAiRulesDeps,
+} from "../owner-assistant/rulesFlow.js";
 
 /** Read-only data sources behind the owner commands; replaced in tests. */
 export type OwnerReads = {
@@ -143,6 +164,8 @@ export type ClientBotDeps = {
   ownerModeration?: OwnerModerationDeps;
   ownerSupport?: OwnerSupportDeps;
   ownerDialogue?: OwnerDialogueDeps;
+  ownerAiEsc?: OwnerAiEscDeps;
+  ownerAiRules?: OwnerAiRulesDeps;
   ownerCards?: Partial<OwnerCardsDeps>;
   inlineSearch?: InlineSearchDeps;
   ownerMode?: OwnerModeStore;
@@ -164,6 +187,8 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
   const moderation = deps.ownerModeration ?? defaultOwnerModerationDeps();
   const support = deps.ownerSupport ?? defaultOwnerSupportDeps(mail);
   const dialogue = deps.ownerDialogue ?? defaultOwnerDialogueDeps(support, mail, ownerAllowlist);
+  const aiEsc = deps.ownerAiEsc ?? defaultOwnerAiEscDeps();
+  const aiRules = deps.ownerAiRules ?? defaultOwnerAiRulesDeps();
   const ownerMode = deps.ownerMode ?? metaOwnerModeStore;
   const clientTurn = deps.clientTurn ?? processText;
 
@@ -466,12 +491,49 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
     );
   }));
 
+  bot.command("escalations", ownerCommand(async (ctx, ownerId) => {
+    await handleEscalationsCommand(ctx, ownerId, aiEsc);
+  }));
+  bot.command("ai", ownerCommand(async (ctx, ownerId) => {
+    await handleEscalationsCommand(ctx, ownerId, aiEsc);
+  }));
+  bot.command("esc", ownerCommand(async (ctx, ownerId) => {
+    await handleEscalationsCommand(ctx, ownerId, aiEsc);
+  }));
+  bot.command("escalation", ownerCommand(async (ctx, ownerId) => {
+    await handleEscalationCommand(ctx, ownerId, aiEsc);
+  }));
+  bot.command("ai_settings", ownerCommand(async (ctx, ownerId) => {
+    await handleAiSettingsCommand(ctx, ownerId, aiEsc);
+  }));
+  // UX aliases with hyphen are not valid BotFather commands; expose underscore + message aliases below.
+  bot.command("ai_rules", ownerCommand(async (ctx, ownerId) => {
+    await handleAiRulesCommand(ctx, ownerId, aiRules);
+  }));
+  bot.command("rules", ownerCommand(async (ctx, ownerId) => {
+    await handleAiRulesCommand(ctx, ownerId, aiRules);
+  }));
+  bot.command("ai_rule", ownerCommand(async (ctx, ownerId) => {
+    await handleAiRuleCommand(ctx, ownerId, aiRules);
+  }));
+  bot.command("ai_test", ownerCommand(async (ctx, ownerId) => {
+    await handleAiTestCommand(ctx, ownerId, aiRules);
+  }));
+  bot.command("ai_templates", ownerCommand(async (ctx, ownerId) => {
+    await handleAiTemplatesCommand(ctx);
+  }));
+  bot.command("ai_audit", ownerCommand(async (ctx, ownerId) => {
+    await handleAiAuditCommand(ctx, ownerId, aiEsc);
+  }));
+
   bot.on("inline_query", async (ctx) => {
     await handleOwnerInlineQuery(ctx, ownerAllowlist, inlineSearch);
   });
 
   bot.on("callback_query:data", async (ctx) => {
     if (await handleMediaHandoffCallback(ctx, ownerAllowlist, mediaHandoffDeps)) return;
+    if (await handleEscalationCallback(ctx, ownerAllowlist, aiEsc)) return;
+    if (await handleRulesCallback(ctx, ownerAllowlist, aiRules)) return;
     if (await handleOwnerCardCallback(ctx, ownerAllowlist, cards)) return;
     if (await handleModerationCallback(ctx, ownerAllowlist, moderation)) return;
     if (await handleMailCallback(ctx, ownerAllowlist, mail)) return;
@@ -509,10 +571,54 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
   });
 
   bot.on("message:text", async (ctx) => {
-    if (ctx.message.text.startsWith("/")) return;
+    const text = ctx.message.text;
+    // Hyphen aliases from UX SoT (BotFather commands use underscores).
+    if (isOwnerPrivateContext(ctx, ownerAllowlist) && text.startsWith("/")) {
+      const cmd = text.slice(1).split(/[\s@]/)[0]?.toLowerCase() ?? "";
+      const rest = text.replace(/^\/[A-Za-z0-9_-]+(@\w+)?\s*/, "");
+      const ownerId = String(ctx.from!.id);
+      const aliasMap: Record<string, () => Promise<void>> = {
+        "ai-settings": () => handleAiSettingsCommand(ctx, ownerId, aiEsc),
+        "ai-rules": () => handleAiRulesCommand(ctx, ownerId, aiRules),
+        "ai-rule": () => {
+          (ctx as { match?: string }).match = rest;
+          return handleAiRuleCommand(ctx, ownerId, aiRules);
+        },
+        "ai-test": () => {
+          (ctx as { match?: string }).match = rest;
+          return handleAiTestCommand(ctx, ownerId, aiRules);
+        },
+        "ai-templates": () => handleAiTemplatesCommand(ctx),
+        "ai-audit": () => {
+          (ctx as { match?: string }).match = rest;
+          return handleAiAuditCommand(ctx, ownerId, aiEsc);
+        },
+      };
+      const run = aliasMap[cmd];
+      if (run) {
+        try {
+          await run();
+        } catch (err) {
+          console.warn("[ownerCmd]", redactSecrets(err));
+          await ctx.reply(ownerApiErrorText(err));
+        }
+        return;
+      }
+      if (text.trim() === "/cancel") {
+        if (await handleEscalationTextFlow(ctx, ownerAllowlist, aiEsc, text)) return;
+        if (await handleRulesTextFlow(ctx, ownerAllowlist, aiRules, text)) return;
+      }
+    }
+    if (text.startsWith("/")) return;
+    if (await handleEscalationTextFlow(ctx, ownerAllowlist, aiEsc, text)) return;
+    if (await handleRulesTextFlow(ctx, ownerAllowlist, aiRules, text)) return;
     if (await handleTakedownReply(ctx, ownerAllowlist, moderation)) return;
-    if (await ownerHandled(ctx, ctx.message.text)) return;
-    await clientTurn(ctx, ctx.message.text);
+    if (await ownerHandled(ctx, text)) return;
+    await clientTurn(ctx, text);
+  });
+
+  bot.on("message:document", async (ctx) => {
+    if (await handleRulesDocument(ctx, ownerAllowlist, aiRules)) return;
   });
 
   bot.on("message:photo", async (ctx) => {

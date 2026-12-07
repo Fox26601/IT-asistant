@@ -34,6 +34,14 @@ export const OWNER_EVENT_TYPES = [
   "customs.cancelled",
   "intake.paused",
   "intake.resumed",
+  "ai.escalation.opened",
+  "ai.escalation.hot",
+  "ai.escalation.answered",
+  "ai.escalation.dismissed",
+  "ai.rule.published",
+  "ai.rule.disabled",
+  "ai.rule.conflict",
+  "ai.rule.hit_storm",
 ] as const;
 
 const SEVERITIES = new Set(["info", "P1", "P0"]);
@@ -285,6 +293,53 @@ export function formatOwnerEvent(ev: OwnerEvent): string {
       return join([
         `${prefix(ev.severity, "▶️")} Приём заказов возобновлён`,
         line("Раздел", safeText(d.target, 20)),
+      ]);
+    case "ai.escalation.opened":
+      return join([
+        `${prefix(ev.severity, "🚨")} Новая AI-эскалация`,
+        line("Id", shortRef(d.escalation_id || d.id, 12)),
+        line("Assistant", safeText(d.assistant, 24)),
+        line("Тема", safeText(d.topic, 80)),
+        line("Вопрос", safeText(d.question, 160)),
+      ]);
+    case "ai.escalation.hot":
+      return join([
+        `${prefix(ev.severity, "🔥")} Повтор эскалации ×${safeText(d.occurrences, 6)}`,
+        line("Id", shortRef(d.escalation_id || d.id, 12)),
+        line("Тема", safeText(d.topic, 80)),
+      ]);
+    case "ai.escalation.answered":
+      return join([
+        `${prefix(ev.severity, "✅")} Ответ передан AI`,
+        line("Id", shortRef(d.escalation_id || d.id, 12)),
+      ]);
+    case "ai.escalation.dismissed":
+      return join([
+        `${prefix(ev.severity, "🗑")} AI-эскалация отклонена`,
+        line("Id", shortRef(d.escalation_id || d.id, 12)),
+        line("Причина", safeText(d.reason, 80)),
+      ]);
+    case "ai.rule.published":
+      return join([
+        `${prefix(ev.severity, "📋")} Правило AI опубликовано`,
+        line("Rule", shortRef(d.rule_id || d.id, 12)),
+        line("Dry-run", d.dry_run === true || d.dry_run === "true" ? "да" : "нет"),
+      ]);
+    case "ai.rule.disabled":
+      return join([
+        `${prefix(ev.severity, "⏸")} Правило AI выключено`,
+        line("Rule", shortRef(d.rule_id || d.id, 12)),
+      ]);
+    case "ai.rule.conflict":
+      return join([
+        `${prefix(ev.severity, "⚠️")} Конфликт правил — publish заблокирован`,
+        line("Detail", safeText(d.message || d.code, 120)),
+      ]);
+    case "ai.rule.hit_storm":
+      return join([
+        `${prefix(ev.severity, "⛈")} Rule hit storm`,
+        line("Rule", shortRef(d.rule_id || d.id, 12)),
+        line("Hits", safeText(d.hits, 12)),
       ]);
     default:
       return `${prefix(ev.severity, "ℹ️")} Событие сайта: ${safeText(ev.type, 60)}`;

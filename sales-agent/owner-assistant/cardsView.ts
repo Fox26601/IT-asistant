@@ -247,6 +247,9 @@ export function buildOwnerHomeView(opts: {
     .text("🩺 Статус", "ov:s")
     .text("⏸ Пауза", "ov:pause")
     .row()
+    .text("🚨 AI эскалации", "oe:home")
+    .text("📋 AI правила", "or:home")
+    .row()
     .switchInlineCurrent("🔍 Быстрый поиск заказа", "");
 
   maybeWebAppRow(kb, opts.publicBaseUrl, "🚀 Открыть Панель");

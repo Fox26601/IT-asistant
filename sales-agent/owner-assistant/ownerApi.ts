@@ -1823,7 +1823,9 @@ export function ownerApiErrorText(err: unknown): string {
     case "auth":
       return "Сайт отклонил запрос: проверь OWNER_API_SECRET и список владельцев.";
     case "write_disabled":
-      return "Запись на сайте временно отключена (OWNER_WRITE_ENABLED=false).";
+      return code === "writes_disabled"
+        ? "🛑 Запись AI-эскалаций выключена (OWNER_AI_ESCALATION_WRITE_ENABLED=false)."
+        : "Запись на сайте временно отключена (OWNER_WRITE_ENABLED=false).";
     case "disabled":
       return "Owner API на сайте выключен или не настроен.";
     case "rate_limited":
