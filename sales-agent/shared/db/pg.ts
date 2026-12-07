@@ -138,6 +138,28 @@ export async function ensureSchema(): Promise<void> {
         CREATE INDEX IF NOT EXISTS idx_owner_reply_drafts_owner_created
           ON owner_reply_drafts(owner_id, created_at DESC)
       `;
+      await q`
+        CREATE TABLE IF NOT EXISTS owner_ai_cb_tokens (
+          id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL,
+          owner_id TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          expires_at TIMESTAMPTZ NOT NULL
+        )
+      `;
+      await q`
+        CREATE INDEX IF NOT EXISTS idx_owner_ai_cb_tokens_owner
+          ON owner_ai_cb_tokens(owner_id, expires_at)
+      `;
+      await q`
+        CREATE TABLE IF NOT EXISTS owner_flow_state (
+          owner_id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          expires_at TIMESTAMPTZ NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `;
     })().catch((err) => {
       schemaReady = null;
       throw err;
