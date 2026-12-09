@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildEscalationCreatePayload } from "./siteApi.js";
+import {
+  buildEscalationCreatePayload,
+  sanitizeSiteDataForModel,
+} from "./siteApi.js";
 
 test("escalation create payload forwards IP + telegram id in body and headers", () => {
   const { headers, body } = buildEscalationCreatePayload({
@@ -30,4 +33,27 @@ test("escalation create payload omits empty attribution", () => {
   assert.equal(headers["X-Client-IP"], undefined);
   assert.equal(body.client_ip, undefined);
   assert.equal(body.telegram_user_id, undefined);
+});
+
+test("sanitizeSiteDataForModel strips emails logins phones admin fields", () => {
+  const cleaned = sanitizeSiteDataForModel({
+    status: "paid",
+    order_id: "ord-1",
+    buyer_email: "buyer@example.com",
+    creator_email: "creator@example.com",
+    login: "secretlogin",
+    phone: "+15551234567",
+    admin_path: "/admin/orders/1",
+    nested: { email: "x@y.com", ok: true },
+    note: "plain@example.com",
+  }) as Record<string, unknown>;
+  assert.equal(cleaned.status, "paid");
+  assert.equal(cleaned.order_id, "ord-1");
+  assert.equal(cleaned.buyer_email, undefined);
+  assert.equal(cleaned.creator_email, undefined);
+  assert.equal(cleaned.login, undefined);
+  assert.equal(cleaned.phone, undefined);
+  assert.equal(cleaned.admin_path, undefined);
+  assert.deepEqual(cleaned.nested, { ok: true });
+  assert.equal(cleaned.note, "[redacted]");
 });

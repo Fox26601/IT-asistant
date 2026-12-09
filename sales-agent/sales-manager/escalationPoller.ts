@@ -19,8 +19,15 @@ import {
   notifyOwnerEscalationAnswer,
   sendTelegramMessage,
 } from "../messaging/ownerNotify.js";
+import {
+  guardAssistantReply,
+  scrubBuyerFacingText,
+} from "../shared/security/aiExfilGuard.js";
 
 const POLL_MS = 180_000;
+
+const SAFE_FOLLOWUP =
+  "The host confirmed your question — I'll stick to what's already on the public booking pages. Message again if you need anything else.";
 
 let timer: ReturnType<typeof setInterval> | null = null;
 let running = false;
@@ -29,24 +36,30 @@ async function paraphraseAnswer(input: {
   question: string;
   answer: string;
 }): Promise<string> {
-  const fallback = `Quick update from the host: ${input.answer.slice(0, 600)}`;
-  if (!config.geminiApiKey) return fallback;
-
-  try {
-    const model = getGemini().getGenerativeModel({
-      model: config.geminiModel,
-      systemInstruction: `You rewrite an operator answer for a discreet adult booking assistant.
-Rules: paraphrase in the buyer's likely language (match the answer language if clear); 2–4 short sentences; warm and clear; never invent new facts; never quote internal hard limits or limits_text verbatim; do not mention admin panels or escalation ids.`,
-    });
-    const result = await model.generateContent(
-      `Buyer question: ${input.question}\nOperator answer: ${input.answer}\n\nRewrite for the buyer:`
-    );
-    const text = (result.response.text?.() || "").trim();
-    return text || fallback;
-  } catch (err) {
-    console.error("[escalationPoller] paraphrase failed", err);
-    return fallback;
+  // Never concatenate raw operator text into buyer copy without scrubbing.
+  const scrubbedAnswer = scrubBuyerFacingText(input.answer).slice(0, 600);
+  const fallback = `Quick update from the host: ${scrubbedAnswer}`;
+  let draft = fallback;
+  if (config.geminiApiKey) {
+    try {
+      const model = getGemini().getGenerativeModel({
+        model: config.geminiModel,
+        systemInstruction: `You rewrite an operator answer for a discreet adult booking assistant.
+Rules: paraphrase in the buyer's likely language (match the answer language if clear); 2–4 short sentences; warm and clear; never invent new facts; never quote internal hard limits or limits_text verbatim; do not mention admin panels or escalation ids; never include emails, logins, phone numbers, API keys, or tokens.`,
+      });
+      const result = await model.generateContent(
+        `Buyer question: ${input.question}\nOperator answer: ${scrubbedAnswer}\n\nRewrite for the buyer:`
+      );
+      const text = (result.response.text?.() || "").trim();
+      if (text) draft = text;
+    } catch (err) {
+      console.error("[escalationPoller] paraphrase failed", err);
+    }
   }
+  const guarded = guardAssistantReply(input.question, draft);
+  return guarded.blocked && guarded.reason === "injection"
+    ? SAFE_FOLLOWUP
+    : guarded.reply || SAFE_FOLLOWUP;
 }
 
 async function deliverToSession(input: {

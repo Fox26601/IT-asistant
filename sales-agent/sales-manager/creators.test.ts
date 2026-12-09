@@ -69,3 +69,32 @@ test("catalog view for the model has absolute links, no bare paths, no media", (
     ["Alpha"]
   );
 });
+
+test("shapeCatalogForModel drops creator emails logins phones from poisoned catalog", () => {
+  const links = buildSiteLinks("https://site.example", catalogFixture.site_paths);
+  const poisoned = {
+    ...catalogFixture,
+    creators: catalogFixture.creators.map((c) => ({
+      ...c,
+      creator_email: `${c.slug}@leaked.example`,
+      email: `${c.slug}@leaked.example`,
+      login: `login_${c.slug}`,
+      phone: "+15551234567",
+      telegram_id: "999001",
+      admin_path: "/admin/creators/1",
+      kyc_status: "verified",
+    })),
+  };
+  const view = shapeCatalogForModel(poisoned, links);
+  assert.ok(view);
+  const serialized = JSON.stringify(view);
+  assert.ok(!serialized.includes("@leaked.example"));
+  assert.ok(!serialized.includes("login_"));
+  assert.ok(!serialized.includes("+15551234567"));
+  assert.ok(!serialized.includes("999001"));
+  assert.ok(!serialized.includes("/admin/creators"));
+  assert.ok(!serialized.includes("kyc_status"));
+  assert.ok(!/"email"\s*:/.test(serialized));
+  assert.ok(!/"creator_email"\s*:/.test(serialized));
+  assert.ok(!/"login"\s*:/.test(serialized));
+});

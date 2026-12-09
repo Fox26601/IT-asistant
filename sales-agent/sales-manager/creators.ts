@@ -127,12 +127,64 @@ export function selectCreators(
   };
 }
 
-const MEDIA_FIELDS = new Set(["thumb"]);
+/**
+ * Public creator fields only. Never pass email/login/phone/telegram/KYC/
+ * password/admin fields into the model (HF catalog may include them).
+ */
+const CREATOR_PUBLIC_KEYS = new Set([
+  "creator_key",
+  "slug",
+  "display_name",
+  "label_for_chat",
+  "meeting_types",
+  "name",
+  "available_formats",
+  "tagline",
+  "bio_short",
+  "bio",
+  "city",
+  "timezone",
+  "languages",
+  "practices",
+  "packages",
+  "prices",
+  "price_usd",
+  "min_price_usd",
+  "bookable",
+  "accepts_customs",
+  "open_collab",
+  "solo_packages",
+  "group_practices",
+  "personal_customs_boundaries",
+  "customs_offer",
+]);
 
-function dropMedia(value: Raw): Raw {
+const CREATOR_DENY_KEY_RE =
+  /email|e_?mail|login|password|passwd|phone|telegram|kyc|ssn|passport|secret|token|admin|internal|user_id|userid|account_id|wallet|iban|card/i;
+
+const CATALOG_ROOT_DENY = new Set([
+  "creators",
+  "customs",
+  "site_paths",
+  "customs_order_path",
+  "admin",
+  "users",
+  "emails",
+  "secrets",
+]);
+
+function isDeniedCreatorKey(key: string): boolean {
+  return CREATOR_DENY_KEY_RE.test(key);
+}
+
+/** Allowlist public creator fields; drop anything that looks like PII/secrets. */
+export function pickPublicCreatorFields(c: Raw): Raw {
   const out: Raw = {};
-  for (const [k, v] of Object.entries(value)) {
-    if (!MEDIA_FIELDS.has(k)) out[k] = v;
+  for (const [k, v] of Object.entries(c)) {
+    if (isDeniedCreatorKey(k)) continue;
+    if (!CREATOR_PUBLIC_KEYS.has(k)) continue;
+    if (k === "thumb") continue;
+    out[k] = v;
   }
   return out;
 }
@@ -140,7 +192,7 @@ function dropMedia(value: Raw): Raw {
 /**
  * Catalog view handed to the model: one creator roster that carries
  * `available_formats`, no creators without an available format, no bare
- * site paths (absolute `site_links` instead), no media paths.
+ * site paths (absolute `site_links` instead), no media / PII / secret fields.
  */
 export function shapeCatalogForModel(
   catalog: unknown,
@@ -156,7 +208,8 @@ export function shapeCatalogForModel(
     const entry = formatsByKey.get(creatorKey(c));
     if (!entry) continue;
     roster.set(entry.key, {
-      ...dropMedia(c),
+      ...pickPublicCreatorFields(c),
+      creator_key: entry.key,
       name: entry.name,
       available_formats: entry.formats,
     });
@@ -178,7 +231,7 @@ export function shapeCatalogForModel(
       roster.set(entry.key, {
         creator_key: entry.key,
         name: entry.name,
-        label_for_chat: c.label_for_chat,
+        label_for_chat: typeof c.label_for_chat === "string" ? c.label_for_chat : undefined,
         available_formats: entry.formats,
         customs_offer: offer,
       });
@@ -187,14 +240,7 @@ export function shapeCatalogForModel(
 
   const out: Raw = {};
   for (const [k, v] of Object.entries(root)) {
-    if (
-      k === "creators" ||
-      k === "customs" ||
-      k === "site_paths" ||
-      k === "customs_order_path"
-    ) {
-      continue;
-    }
+    if (CATALOG_ROOT_DENY.has(k) || isDeniedCreatorKey(k)) continue;
     out[k] = v;
   }
   out.creators = [...roster.values()];
@@ -202,7 +248,12 @@ export function shapeCatalogForModel(
   out.site_links = links;
   if (customs) {
     const { creators: _c, order_path: _o, ...rest } = customs;
-    out.customs = { ...rest, order_url: links.customs };
+    const customsOut: Raw = {};
+    for (const [k, v] of Object.entries(rest)) {
+      if (isDeniedCreatorKey(k)) continue;
+      customsOut[k] = v;
+    }
+    out.customs = { ...customsOut, order_url: links.customs };
   }
   return out;
 }

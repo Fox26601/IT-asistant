@@ -4,6 +4,7 @@ import type { DealSlots } from "../sales-manager/db/sessions.js";
 import { resolveOwnerChatId } from "./ownerChat.js";
 import { isOwnerTelegramId } from "../owner-assistant/ownerAuth.js";
 import { redactSecrets } from "../shared/security/redact.js";
+import { scrubBuyerFacingText } from "../shared/security/aiExfilGuard.js";
 
 let bot: Bot | null = null;
 
@@ -13,25 +14,33 @@ function getBot() {
   return bot;
 }
 
+/**
+ * Owner notifies carry buyer PII — only private allowlisted owner chats.
+ * Never log the full body (may contain contact/email).
+ */
 async function sendOwner(text: string): Promise<"sent" | "logged" | "failed"> {
   const chatId = await resolveOwnerChatId();
   if (!chatId || !config.telegramToken) {
     console.warn(
-      "[ownerNotify] OWNER chat missing/invalid (bot id?) — logging only; DM bot /owner"
+      "[ownerNotify] OWNER chat missing/invalid (bot id?) — skipping; DM bot /owner"
     );
-    console.log(text);
     return "logged";
+  }
+  if (!isOwnerTelegramId(chatId)) {
+    console.warn(
+      "[ownerNotify] owner chat is not in the owner allowlist — refusing notify (no group / wrong id)"
+    );
+    return "failed";
   }
   const b = getBot();
   if (!b) {
-    console.log(text);
     return "logged";
   }
   try {
     await b.api.sendMessage(chatId, text);
     return "sent";
   } catch (err) {
-    console.error("[ownerNotify] sendMessage failed", err);
+    console.error("[ownerNotify] sendMessage failed", redactSecrets(err));
     return "failed";
   }
 }
@@ -131,7 +140,7 @@ export async function sendTelegramMessage(
     await b.api.sendMessage(chatId, text);
     return true;
   } catch (err) {
-    console.error("[telegramSend] sendMessage failed", err);
+    console.error("[telegramSend] sendMessage failed", redactSecrets(err));
     return false;
   }
 }
@@ -149,8 +158,8 @@ export async function notifyOwnerEscalationAnswer(input: {
     `Session: ${input.sessionId}`,
     `Channel: ${input.channel}`,
     `Escalation: ${input.escalationId}`,
-    `Q: ${input.question}`,
-    `A: ${input.answer.slice(0, 800)}`,
+    `Q: ${scrubBuyerFacingText(input.question).slice(0, 400)}`,
+    `A: ${scrubBuyerFacingText(input.answer).slice(0, 800)}`,
     input.deliveredToBuyer
       ? "Delivered to buyer (Telegram)."
       : "Stored on session / owner-only (web or delivery failed).",
@@ -182,7 +191,7 @@ export async function notifyOwnerOpsAlert(
     severity === "P0" ? "🚨" : severity === "P2" ? "⚠️" : "🔔";
   const lines = [
     `${emoji} [${severity}] ${code}${count}`,
-    input.text.trim(),
+    scrubBuyerFacingText(input.text.trim()),
   ];
   const fp = (input.fingerprint || "").trim();
   if (fp) lines.push(`fingerprint: ${fp}`);

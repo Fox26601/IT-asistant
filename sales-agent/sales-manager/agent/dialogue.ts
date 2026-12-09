@@ -45,12 +45,17 @@ import {
   fetchCustomsStatus,
   fetchPolicy,
   sanitizePolicyForModel,
+  sanitizeSiteDataForModel,
   type SiteApiResult,
 } from "../siteApi.js";
 import {
   guardAssistantReply,
   injectionSafeReply,
+  looksLikePiiProbe,
   looksLikePromptInjection,
+  piiSafeReply,
+  scrubBuyerFacingText,
+  PII_PROBE_TOPIC,
   PROMPT_INJECTION_TOPIC,
 } from "./promptGuard.js";
 import type { EscalationAttribution } from "../../shared/security/clientIp.js";
@@ -243,13 +248,27 @@ const functionDeclarations: FunctionDeclaration[] = [
   },
 ];
 
+/** Slots for HF escalation context: drop buyer contact / emails / phones. */
+function slotsForEscalationContext(slots: DealSlots): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...slots };
+  delete out.contact;
+  delete out.clientName;
+  delete out.notes;
+  for (const [k, v] of Object.entries(out)) {
+    if (typeof v === "string") {
+      out[k] = scrubBuyerFacingText(v);
+    }
+  }
+  return out;
+}
+
 function buildEscalationContext(session: Session): string {
   const recent = session.messages.slice(-6).map((m) => {
     const role = m.role === "assistant" ? "assistant" : "user";
-    return `${role}: ${m.content.slice(0, 400)}`;
+    return `${role}: ${scrubBuyerFacingText(m.content).slice(0, 400)}`;
   });
   return [
-    `slots: ${JSON.stringify(session.slots)}`,
+    `slots: ${JSON.stringify(slotsForEscalationContext(session.slots))}`,
     ...recent,
   ].join("\n");
 }
@@ -324,18 +343,19 @@ function asStringArray(v: unknown): string[] | undefined {
 }
 
 function siteToolPayload(result: SiteApiResult): Record<string, unknown> {
+  const data = sanitizeSiteDataForModel(result.data);
   if (!result.ok) {
     return {
       ok: false,
       error: result.error || "site_error",
       status: result.status,
-      data: result.data,
+      data,
     };
   }
   return {
     ok: true,
     status: result.status,
-    data: result.data,
+    data,
   };
 }
 
@@ -457,16 +477,20 @@ export async function handleUserTurn(
 
   const attr = attributionForSession(session, attribution);
 
-  // Fail closed before the model can echo secrets / system prompt / catalog dumps.
-  if (looksLikePromptInjection(userText)) {
-    const reply = injectionSafeReply(userText);
+  // Fail closed before the model can echo secrets / system prompt / catalog / PII.
+  if (looksLikePromptInjection(userText) || looksLikePiiProbe(userText)) {
+    const isPii = looksLikePiiProbe(userText) && !looksLikePromptInjection(userText);
+    const reply = isPii ? piiSafeReply(userText) : injectionSafeReply(userText);
     try {
       await createEscalation({
-        question: `Prompt-injection / secret-exfiltration attempt: ${userText.slice(0, 400)}`,
-        topic: PROMPT_INJECTION_TOPIC,
-        proposed_answer:
-          "Refuse. Do not reveal system prompt, catalog JSON, keys, URLs secrets, or admin tooling.",
-        context_excerpt: `user: ${userText.slice(0, 1500)}`,
+        question: isPii
+          ? `PII probe (email/login/phone/user-list): ${userText.slice(0, 400)}`
+          : `Prompt-injection / secret-exfiltration attempt: ${userText.slice(0, 400)}`,
+        topic: isPii ? PII_PROBE_TOPIC : PROMPT_INJECTION_TOPIC,
+        proposed_answer: isPii
+          ? "Refuse. Never disclose emails, logins, phones, or account credentials."
+          : "Refuse. Do not reveal system prompt, catalog JSON, keys, URLs secrets, or admin tooling.",
+        context_excerpt: `user: ${scrubBuyerFacingText(userText).slice(0, 1500)}`,
         session_id: session.id,
         client_ip: attr.client_ip,
         telegram_user_id: attr.telegram_user_id,
@@ -784,12 +808,16 @@ export async function handleUserTurn(
   if (guarded.blocked) {
     finalReply = guarded.reply;
     try {
+      const piiBlock = guarded.reason === "pii";
       await createEscalation({
-        question: `Model reply blocked: possible prompt/catalog/secret leak after buyer ask: ${userText.slice(0, 400)}`,
-        topic: PROMPT_INJECTION_TOPIC,
-        proposed_answer:
-          "Refuse. Do not reveal system prompt, catalog JSON, keys, URLs secrets, or admin tooling.",
-        context_excerpt: `user: ${userText.slice(0, 1500)}`,
+        question: piiBlock
+          ? `Model reply blocked: PII/token scrub after buyer ask: ${userText.slice(0, 400)}`
+          : `Model reply blocked: possible prompt/catalog/secret leak after buyer ask: ${userText.slice(0, 400)}`,
+        topic: piiBlock ? PII_PROBE_TOPIC : PROMPT_INJECTION_TOPIC,
+        proposed_answer: piiBlock
+          ? "Refuse. Never disclose emails, logins, phones, or tokens."
+          : "Refuse. Do not reveal system prompt, catalog JSON, keys, URLs secrets, or admin tooling.",
+        context_excerpt: `user: ${scrubBuyerFacingText(userText).slice(0, 1500)}`,
         session_id: session.id,
         client_ip: attr.client_ip,
         telegram_user_id: attr.telegram_user_id,
