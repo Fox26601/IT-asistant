@@ -11,6 +11,7 @@ import {
   buildModerationView,
   buildOrderDetailView,
   buildOrdersView,
+  buildAiControlView,
   buildOwnerHomeView,
   buildPendingView,
   buildStatusView,
@@ -242,6 +243,13 @@ export async function handleOwnerCardCallback(
           registered = false;
         }
         const card = buildOwnerHomeView({ registered, publicBaseUrl: deps.publicBaseUrl });
+        const st = await editHtmlCard(ctx, card);
+        await safeAnswerCallback(ctx, st === "unchanged" ? { text: "Актуально" } : undefined);
+        return true;
+      }
+
+      case "ai": {
+        const card = buildAiControlView({ publicBaseUrl: deps.publicBaseUrl });
         const st = await editHtmlCard(ctx, card);
         await safeAnswerCallback(ctx, st === "unchanged" ? { text: "Актуально" } : undefined);
         return true;

@@ -389,6 +389,8 @@ export function renderOwnerMiniAppHtml(): string {
     aiFilter: "open",
     aiEscalations: null,
     aiOpenCount: null,
+    systemPanel: (params.get("section") || "").trim().toLowerCase() === "rules" ? "rules" : "services",
+    aiRules: null,
     boot: null,
     digest: null,
     orders: null,
@@ -1199,6 +1201,37 @@ export function renderOwnerMiniAppHtml(): string {
     }
   }
 
+  function isMoneyLikeEsc(esc) {
+    const blob = ((esc.question || "") + " " + (esc.topic || "") + " " + (esc.proposed_answer || "")).toLowerCase();
+    if (esc.priority === 0 || esc.dispute_id) return true;
+    return /refund|chargeback|dispute|возврат|деньги|спор|legal|юрист/.test(blob);
+  }
+
+  async function runAiEscAction(esc, action, extra) {
+    const payload = Object.assign({ action: action }, extra || {});
+    const path = "/webapp/api/ai/escalations/" + encodeURIComponent(esc.id) + "/action";
+    let res = await api(path, { method: "POST", body: payload });
+    if (res && res.needs_confirm) {
+      const ok = await confirmDialog(
+        "Тема денег/спора. Подтвердить отправку ответа клиентскому AI-контуру?"
+      );
+      if (!ok) return null;
+      res = await api(path, { method: "POST", body: Object.assign({}, payload, { confirm: true }) });
+    }
+    haptic("notify", "success");
+    return res;
+  }
+
+  async function refreshAiAfterAction(res) {
+    await loadAiEscalationsSoft();
+    if (res && res.escalation) {
+      openAiEscalationDrawer(res.escalation);
+    } else {
+      closeDrawer();
+      renderCurrent();
+    }
+  }
+
   function openAiEscalationDrawer(esc) {
     haptic("impact", "light");
     openDrawer((box) => {
@@ -1208,6 +1241,11 @@ export function renderOwnerMiniAppHtml(): string {
       else badges.push("P1");
       if ((Number(esc.occurrences) || 0) >= 3) badges.push("Hot ×" + esc.occurrences);
       if (esc.human_active) badges.push("Human");
+      const open = String(esc.status || "") === "open";
+      const statusEl = el("span", {
+        class: "mono muted",
+        text: "Статус: " + (esc.status || "—") + (esc.resolved_reason ? " · " + esc.resolved_reason : ""),
+      });
       box.appendChild(
         el("div", { class: "row" }, [
           el("strong", { text: "🚨 " + escShortLabel(esc.id) }),
@@ -1218,7 +1256,7 @@ export function renderOwnerMiniAppHtml(): string {
         el("div", { class: "card" }, [
           el("div", { class: "row" }, [
             el("span", { class: "badge", text: badges.join(" · ") || esc.status || "—" }),
-            el("span", { class: "mono muted", text: esc.status || "—" }),
+            statusEl,
           ]),
           el("div", { class: "kpi-label", text: "Тема" }),
           el("div", { text: esc.topic || "—" }),
@@ -1229,12 +1267,89 @@ export function renderOwnerMiniAppHtml(): string {
           esc.context_excerpt
             ? el("div", { class: "muted", text: esc.context_excerpt })
             : null,
-          el("div", {
-            class: "muted",
-            text: "Действия approve / dismiss / handoff — в боте: /escalation " + escShortLabel(esc.id),
-          }),
         ])
       );
+
+      if (!open) {
+        box.appendChild(
+          el("div", { class: "card muted", text: "Эскалация уже закрыта — действий нет." })
+        );
+        return;
+      }
+
+      const flags = (state.boot && state.boot.flags) || {};
+      if (flags.assistant_enabled === false) {
+        box.appendChild(
+          el("div", { class: "err-banner", text: "Кнопки управления выключены (OWNER_ASSISTANT_ENABLED=false)." })
+        );
+        return;
+      }
+
+      const actions = el("div", { class: "card" }, [el("strong", { text: "Действия" })]);
+      const btnRow = el("div", { class: "row", style: "flex-wrap:wrap;gap:8px" });
+
+      const addAct = (label, cls, fn) => {
+        btnRow.appendChild(
+          el("button", {
+            class: "btn " + (cls || ""),
+            text: label,
+            onclick: async () => {
+              try {
+                const res = await fn();
+                if (res) await refreshAiAfterAction(res);
+              } catch (e) {
+                notifyAlert(e.message || String(e));
+              }
+            },
+          })
+        );
+      };
+
+      if (esc.proposed_answer) {
+        addAct("✅ Approve", "success", async () => {
+          const ok = await confirmDialog(
+            isMoneyLikeEsc(esc)
+              ? "Money/legal тема. Отправить предложенный ответ?"
+              : "Отправить предложенный ответ клиентскому AI?"
+          );
+          if (!ok) return null;
+          return runAiEscAction(esc, "approve", { confirm: true });
+        });
+      }
+
+      addAct("✏️ Edit & send", "primary", async () => {
+        const draft = prompt("Отредактируй ответ и отправь:", esc.proposed_answer || "");
+        if (draft == null) return null;
+        const text = String(draft).trim();
+        if (!text) {
+          notifyAlert("Пустой ответ");
+          return null;
+        }
+        const ok = await confirmDialog("Отправить отредактированный ответ?");
+        if (!ok) return null;
+        return runAiEscAction(esc, "approve_edit", { answer_text: text, confirm: true });
+      });
+
+      addAct("🗑 Dismiss", "danger", async () => {
+        const ok = await confirmDialog("Отклонить эскалацию без ответа клиенту?");
+        if (!ok) return null;
+        return runAiEscAction(esc, "dismiss", { reason: "dismissed" });
+      });
+
+      addAct("👤 Handoff", "", async () => {
+        const ok = await confirmDialog("Забрать диалог у AI (human handoff)?");
+        if (!ok) return null;
+        return runAiEscAction(esc, "handoff");
+      });
+
+      addAct("✔ Close", "secondary", async () => {
+        const ok = await confirmDialog("Закрыть эскалацию (dismiss reason=closed)?");
+        if (!ok) return null;
+        return runAiEscAction(esc, "close");
+      });
+
+      actions.appendChild(btnRow);
+      box.appendChild(actions);
     });
   }
 
@@ -1282,9 +1397,8 @@ export function renderOwnerMiniAppHtml(): string {
       );
     } else {
       items.forEach((esc) => {
-        card.appendChild(
+        const row = el("div", { class: "list-item" }, [
           el("div", {
-            class: "list-item",
             onclick: () => openAiEscalationDrawer(esc),
           }, [
             el("div", { class: "row" }, [
@@ -1299,8 +1413,41 @@ export function renderOwnerMiniAppHtml(): string {
               class: "muted",
               text: (esc.question || "").slice(0, 120) || "—",
             }),
-          ])
-        );
+          ]),
+        ]);
+        if (String(esc.status || "") === "open") {
+          const quick = el("div", { class: "row", style: "flex-wrap:wrap;gap:6px;margin-top:8px" });
+          const qBtn = (label, cls, action, needsAnswer) => {
+            if (needsAnswer && !esc.proposed_answer) return;
+            quick.appendChild(
+              el("button", {
+                class: "btn secondary",
+                style: "padding:6px 10px;font-size:12px",
+                text: label,
+                onclick: async (ev) => {
+                  ev.stopPropagation();
+                  try {
+                    const ok = await confirmDialog(label + " · " + escShortLabel(esc.id) + "?");
+                    if (!ok) return;
+                    const res = await runAiEscAction(esc, action, { confirm: true });
+                    if (res) {
+                      await loadAiEscalationsSoft();
+                      renderCurrent();
+                      if (res.escalation) openAiEscalationDrawer(res.escalation);
+                    }
+                  } catch (e) {
+                    notifyAlert(e.message || String(e));
+                  }
+                },
+              })
+            );
+          };
+          qBtn("✅", "success", "approve", true);
+          qBtn("🗑", "danger", "dismiss", false);
+          qBtn("👤", "", "handoff", false);
+          row.appendChild(quick);
+        }
+        card.appendChild(row);
       });
     }
     mainEl.appendChild(card);
@@ -4622,7 +4769,213 @@ export function renderOwnerMiniAppHtml(): string {
     });
   }
 
+  function ruleShortLabel(id) {
+    const clean = String(id || "").replace(/[^A-Za-z0-9_-]/g, "");
+    return clean.length > 4 ? "RULE-" + clean.slice(-4) : "RULE-" + (clean || "?");
+  }
+
+  async function loadAiRulesSoft() {
+    try {
+      const res = await api("/webapp/api/ai/rules");
+      state.aiRules = Array.isArray(res.rules) ? res.rules : [];
+    } catch {
+      if (!Array.isArray(state.aiRules)) state.aiRules = [];
+    }
+  }
+
+  function openAiRuleDrawer(rule) {
+    haptic("impact", "light");
+    openDrawer((box) => {
+      const stateLabel = !rule.enabled ? "off" : rule.dry_run ? "dry-run" : "active";
+      box.appendChild(
+        el("div", { class: "row" }, [
+          el("strong", { text: "📋 " + ruleShortLabel(rule.rule_id) }),
+          el("button", { class: "btn secondary", text: "Закрыть", onclick: closeDrawer }),
+        ])
+      );
+      box.appendChild(
+        el("div", { class: "card" }, [
+          el("div", { class: "row" }, [
+            el("span", { class: "badge", text: stateLabel }),
+            el("span", { class: "mono muted", text: "v" + (rule.version || 0) }),
+          ]),
+          el("div", { class: "kpi-label", text: "Имя" }),
+          el("div", { text: rule.name || "—" }),
+          el("div", { class: "kpi-label", text: "Assistant · priority" }),
+          el("div", { text: (rule.assistant || "all") + " · " + (rule.priority || 0) }),
+          el("div", { class: "kpi-label", text: "Guidance" }),
+          el("div", { text: rule.guidance_text || "—" }),
+        ])
+      );
+      const actions = el("div", { class: "card" }, [el("strong", { text: "Действия" })]);
+      const row = el("div", { class: "row", style: "flex-wrap:wrap;gap:8px" });
+      row.appendChild(
+        el("button", {
+          class: "btn",
+          text: rule.enabled ? "⏸ Выключить" : "🟢 Включить",
+          onclick: async () => {
+            try {
+              const ok = await confirmDialog((rule.enabled ? "Выключить" : "Включить") + " правило " + ruleShortLabel(rule.rule_id) + "?");
+              if (!ok) return;
+              await api("/webapp/api/ai/rules/action", {
+                method: "POST",
+                body: { action: "toggle", rule_id: rule.rule_id },
+              });
+              haptic("notify", "success");
+              await loadAiRulesSoft();
+              const next = (state.aiRules || []).find((r) => r.rule_id === rule.rule_id) || rule;
+              openAiRuleDrawer(Object.assign({}, rule, next, { enabled: !rule.enabled }));
+            } catch (e) {
+              notifyAlert(e.message || String(e));
+            }
+          },
+        })
+      );
+      row.appendChild(
+        el("button", {
+          class: "btn danger",
+          text: "🗑 Архив",
+          onclick: async () => {
+            try {
+              const ok = await confirmDialog("Архивировать (выключить) правило " + ruleShortLabel(rule.rule_id) + "?");
+              if (!ok) return;
+              await api("/webapp/api/ai/rules/action", {
+                method: "POST",
+                body: { action: "delete", rule_id: rule.rule_id, confirm: true },
+              });
+              haptic("notify", "success");
+              await loadAiRulesSoft();
+              closeDrawer();
+              renderCurrent();
+            } catch (e) {
+              notifyAlert(e.message || String(e));
+            }
+          },
+        })
+      );
+      row.appendChild(
+        el("button", {
+          class: "btn secondary",
+          text: "📜 Аудит",
+          onclick: async () => {
+            try {
+              const res = await api("/webapp/api/ai/audit?rule_id=" + encodeURIComponent(rule.rule_id) + "&limit=15");
+              const lines = (res.audit || []).slice(0, 15).map((a) => {
+                const t = String(a.happened_at || "").slice(11, 16) || "??:??";
+                return t + " · " + (a.action_name || "—");
+              });
+              notifyAlert(lines.length ? lines.join("\\n") : "Аудит пуст");
+            } catch (e) {
+              notifyAlert(e.message || String(e));
+            }
+          },
+        })
+      );
+      actions.appendChild(row);
+      box.appendChild(actions);
+    });
+  }
+
+  function renderAiRulesPanel() {
+    mainEl.appendChild(
+      el("div", { class: "card" }, [
+        el("div", { class: "row" }, [
+          el("strong", { text: "📋 Правила AI" }),
+          el("button", {
+            class: "btn secondary",
+            text: "➕ Добавить",
+            onclick: async () => {
+              try {
+                const name = prompt("Имя правила:", "New rule");
+                if (name == null || !String(name).trim()) return;
+                const ok = await confirmDialog("Создать правило «" + String(name).trim() + "» (dry-run, force_human)?");
+                if (!ok) return;
+                await api("/webapp/api/ai/rules/action", {
+                  method: "POST",
+                  body: {
+                    action: "create",
+                    assistant: "all",
+                    snapshot: {
+                      name: String(name).trim().slice(0, 80),
+                      priority: 100,
+                      stop_processing: true,
+                      enabled: true,
+                      dry_run: true,
+                      match: { money_like: false },
+                      actions: { force_human: true },
+                      guidance_text: "",
+                      tags: [],
+                    },
+                  },
+                });
+                haptic("notify", "success");
+                await loadAiRulesSoft();
+                renderCurrent();
+              } catch (e) {
+                notifyAlert(e.message || String(e));
+              }
+            },
+          }),
+        ]),
+      ])
+    );
+    if (!state.aiRules) {
+      mainEl.appendChild(el("div", { class: "card muted", text: "Загрузка правил…" }));
+      return;
+    }
+    if (!state.aiRules.length) {
+      mainEl.appendChild(el("div", { class: "card muted", text: "Правил пока нет." }));
+      return;
+    }
+    state.aiRules.forEach((rule) => {
+      mainEl.appendChild(
+        el("div", {
+          class: "list-item",
+          onclick: () => openAiRuleDrawer(rule),
+        }, [
+          el("div", { class: "row" }, [
+            el("strong", { text: ruleShortLabel(rule.rule_id) + " · " + (rule.name || "—") }),
+            el("span", {
+              class: "badge " + (!rule.enabled ? "" : rule.dry_run ? "warn" : "ok"),
+              text: !rule.enabled ? "off" : rule.dry_run ? "dry-run" : "active",
+            }),
+          ]),
+          el("div", {
+            class: "muted",
+            text: (rule.assistant || "all") + " · p" + (rule.priority || 0),
+          }),
+        ])
+      );
+    });
+  }
+
   function renderSystemTab() {
+    mainEl.appendChild(
+      el("div", { class: "chips" }, [
+        el("button", {
+          class: "chip" + (state.systemPanel !== "rules" ? " active" : ""),
+          text: "Сервисы",
+          onclick: () => {
+            state.systemPanel = "services";
+            renderCurrent();
+          },
+        }),
+        el("button", {
+          class: "chip" + (state.systemPanel === "rules" ? " active" : ""),
+          text: "Правила AI",
+          onclick: async () => {
+            state.systemPanel = "rules";
+            await loadTabData("system");
+          },
+        }),
+      ])
+    );
+
+    if (state.systemPanel === "rules") {
+      renderAiRulesPanel();
+      return;
+    }
+
     const h = state.boot && state.boot.health;
     const ready = state.boot && state.boot.site_ready;
     const flags = (state.boot && state.boot.flags) || {};
@@ -4708,6 +5061,7 @@ export function renderOwnerMiniAppHtml(): string {
         state.support = res.summary;
       } else if (tab === "system") {
         state.boot = await api("/webapp/api/bootstrap");
+        if (state.systemPanel === "rules") await loadAiRulesSoft();
       }
     } catch (e) {
       state.error = e.message;

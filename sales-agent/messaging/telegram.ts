@@ -1,4 +1,4 @@
-import { Bot, Context, webhookCallback } from "grammy";
+import { Bot, Context, Keyboard, webhookCallback } from "grammy";
 import type { Hono } from "hono";
 import {
   config,
@@ -51,6 +51,7 @@ import {
 } from "../owner-assistant/ownerApi.js";
 import { extractActionButtons } from "../owner-assistant/eventFormat.js";
 import {
+  buildAiControlView,
   buildDigestView,
   buildDisputeView,
   buildOrdersView,
@@ -60,6 +61,14 @@ import {
   buildStuckView,
   type OrderKindFilter,
 } from "../owner-assistant/cardsView.js";
+
+/** Persistent owner reply-keyboard labels (tap → AI control / home). */
+export const OWNER_KB_AI = "🤖 Управление AI";
+export const OWNER_KB_HOME = "🏠 Панель";
+
+function ownerReplyKeyboard(): Keyboard {
+  return new Keyboard().text(OWNER_KB_AI).text(OWNER_KB_HOME).resized().persistent();
+}
 import {
   defaultOwnerCardsDeps,
   handleOwnerCardCallback,
@@ -372,6 +381,14 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
         ctx,
         buildOwnerHomeView({ registered, publicBaseUrl: cards.publicBaseUrl })
       );
+      // Reply keyboard is a separate message (Telegram allows one reply_markup per msg).
+      try {
+        await ctx.reply("Кнопки внизу: Управление AI · Панель.", {
+          reply_markup: ownerReplyKeyboard(),
+        });
+      } catch {
+        /* ignore keyboard setup failure */
+      }
       return;
     }
     await startClientFlow(ctx, payload);
@@ -614,6 +631,26 @@ export function createClientBot(deps: ClientBotDeps = {}): Bot {
       }
     }
     if (text.startsWith("/")) return;
+    if (isOwnerPrivateContext(ctx, ownerAllowlist)) {
+      const trimmed = text.trim();
+      if (trimmed === OWNER_KB_AI) {
+        await replyHtmlCard(ctx, buildAiControlView({ publicBaseUrl: cards.publicBaseUrl }));
+        return;
+      }
+      if (trimmed === OWNER_KB_HOME) {
+        let registered = false;
+        try {
+          registered = (await resolveOwnerChatId()) === String(ctx.chat?.id);
+        } catch {
+          registered = false;
+        }
+        await replyHtmlCard(
+          ctx,
+          buildOwnerHomeView({ registered, publicBaseUrl: cards.publicBaseUrl })
+        );
+        return;
+      }
+    }
     if (await handleEscalationTextFlow(ctx, ownerAllowlist, aiEsc, text)) return;
     if (await handleRulesTextFlow(ctx, ownerAllowlist, aiRules, text)) return;
     if (await handleTakedownReply(ctx, ownerAllowlist, moderation)) return;

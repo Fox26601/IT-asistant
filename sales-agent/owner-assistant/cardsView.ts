@@ -247,13 +247,33 @@ export function buildOwnerHomeView(opts: {
     .text("🩺 Статус", "ov:s")
     .text("⏸ Пауза", "ov:pause")
     .row()
-    .text("🚨 AI эскалации", "oe:home")
-    .text("📋 AI правила", "or:home")
+    .text({ text: "🤖 Управление AI", style: "primary" }, "ov:ai")
     .row()
     .switchInlineCurrent("🔍 Быстрый поиск заказа", "");
 
   maybeWebAppRow(kb, opts.publicBaseUrl, "🚀 Открыть Панель");
   return { text: lines.join("\n"), replyMarkup: kb };
+}
+
+/** Submenu for AI escalations + live rules (no slash-command memorization). */
+export function buildAiControlView(opts: { publicBaseUrl: string }): CardOutput {
+  const kb = new InlineKeyboard()
+    .text("🚨 Эскалации", "oe:home")
+    .text("📋 Правила", "or:home")
+    .row()
+    .text("🏠 Назад", "ov:home");
+  const panelUrl = resolveMiniAppUrl(opts.publicBaseUrl, { tab: "queue", queue: "ai" });
+  const rulesUrl = resolveMiniAppUrl(opts.publicBaseUrl, { tab: "system", section: "rules" });
+  if (panelUrl) kb.row().webApp("📱 Очередь AI", panelUrl);
+  if (rulesUrl) kb.row().webApp("📱 Правила AI", rulesUrl);
+  return {
+    text: [
+      "<b>🤖 Управление AI</b>",
+      "Эскалации: Approve / Edit / Dismiss / Handoff кнопками.",
+      "Правила: список, вкл/выкл, добавление — в боте или Mini App.",
+    ].join("\n"),
+    replyMarkup: kb,
+  };
 }
 
 export function buildOrdersView(opts: {
