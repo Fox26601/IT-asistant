@@ -47,10 +47,28 @@ import {
   type SupportThreadDetail,
 } from "./ownerApi.js";
 import {
+  createAiRuleDraft,
+  fetchAiAudit,
+  fetchAiEscalationDetail,
   fetchAiEscalations,
+  fetchAiRuleDetail,
+  fetchAiRules,
+  runAiAction,
+  updateAiRuleDraft,
   type AiEscalation,
+  type AiRoutingRule,
+  type AiRuleSnapshot,
 } from "./aiOwnerApi.js";
 import { filterEscalations } from "./escalationCards.js";
+import {
+  AI_ESC_ACTIONS,
+  AI_RULE_ACTIONS,
+  isEscalationId,
+  runMiniAppEscalationAction,
+  runMiniAppRuleAction,
+  type AiEscMiniAction,
+  type AiRuleMiniAction,
+} from "./miniAppAiActions.js";
 import {
   MEDIA_HANDOFF_CB,
   clearMediaHandoff,
@@ -122,6 +140,16 @@ export type MiniAppDeps = {
     ownerId: string,
     limit?: number
   ): Promise<{ items: AiEscalation[]; generatedAt: string }>;
+  aiEscalationDetail(ownerId: string, id: string): Promise<AiEscalation>;
+  aiRules(ownerId: string, assistant?: string): Promise<AiRoutingRule[]>;
+  aiRuleDetail(ownerId: string, ruleId: string): Promise<AiRoutingRule>;
+  aiCreateDraft(ownerId: string, assistant: string, snap: AiRuleSnapshot): Promise<string>;
+  aiUpdateDraft(ownerId: string, ruleId: string, snap: AiRuleSnapshot): Promise<void>;
+  aiAudit(
+    ownerId: string,
+    q: { escalation_id?: string; rule_id?: string; limit?: number }
+  ): Promise<{ audit: import("./aiOwnerApi.js").AiAuditEntry[]; rule_hits: unknown[] }>;
+  aiRunAction: typeof runAiAction;
   issue(ownerId: string, input: IssueActionInput): Promise<IssueActionResult>;
   step(ownerId: string, token: string, idemKey?: string): Promise<StepActionResult>;
   execute(ownerId: string, token: string, idemKey?: string): Promise<ExecuteActionResult>;
@@ -163,6 +191,13 @@ export function defaultMiniAppDeps(): MiniAppDeps {
     supportThread: (id, threadId) => fetchSupportThread(id, threadId),
     dispute: (id, disputeId) => fetchOwnerDispute(id, disputeId),
     aiEscalations: (id, limit) => fetchAiEscalations(id, { limit: limit ?? 40 }),
+    aiEscalationDetail: (id, escId) => fetchAiEscalationDetail(id, escId),
+    aiRules: (id, asst) => fetchAiRules(id, asst ?? "all"),
+    aiRuleDetail: (id, ruleId) => fetchAiRuleDetail(id, ruleId),
+    aiCreateDraft: (id, asst, snap) => createAiRuleDraft(id, asst, snap),
+    aiUpdateDraft: (id, ruleId, snap) => updateAiRuleDraft(id, ruleId, snap),
+    aiAudit: (id, q) => fetchAiAudit(id, q),
+    aiRunAction: (ownerId, action, payload, opts) => runAiAction(ownerId, action, payload, opts),
     issue: (id, input) => issueOwnerAction(id, input),
     step: (id, token, idem) => stepOwnerAction(id, token, idem),
     execute: (id, token, idem) => executeOwnerAction(id, token, idem),
@@ -737,6 +772,163 @@ export function mountMiniAppRoutes(app: Hono, overrides: Partial<MiniAppDeps> = 
         open_count: openItems.length,
         generated_at: generatedAt,
       });
+    } catch (err) {
+      return mapApiError(c, err);
+    }
+  });
+
+  app.get("/webapp/api/ai/escalations/:id", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    const id = c.req.param("id").trim();
+    if (!isEscalationId(id)) {
+      return c.json({ ok: false, error: "bad_request", message: "Некорректный ID эскалации." }, 400);
+    }
+    try {
+      return c.json({ ok: true, escalation: await auth.deps.aiEscalationDetail(auth.ownerId, id) });
+    } catch (err) {
+      return mapApiError(c, err);
+    }
+  });
+
+  app.post("/webapp/api/ai/escalations/:id/action", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    if (!auth.deps.assistantEnabled) {
+      return c.json(
+        {
+          ok: false,
+          error: "assistant_disabled",
+          message: "Режим управления выключен (OWNER_ASSISTANT_ENABLED=false).",
+        },
+        403
+      );
+    }
+    const id = c.req.param("id").trim();
+    let body: {
+      action?: string;
+      answer_text?: string;
+      reason?: string;
+      confirm?: boolean;
+    } = {};
+    try {
+      body = (await c.req.json()) as typeof body;
+    } catch {
+      return c.json({ ok: false, error: "bad_request", message: "Некорректный JSON." }, 400);
+    }
+    const action = typeof body.action === "string" ? body.action.trim() : "";
+    if (!(AI_ESC_ACTIONS as readonly string[]).includes(action)) {
+      return c.json({ ok: false, error: "bad_request", message: "Действие не разрешено." }, 400);
+    }
+    try {
+      const result = await runMiniAppEscalationAction(
+        auth.ownerId,
+        id,
+        {
+          action: action as AiEscMiniAction,
+          answer_text: typeof body.answer_text === "string" ? body.answer_text : undefined,
+          reason: typeof body.reason === "string" ? body.reason : undefined,
+          confirm: body.confirm === true,
+        },
+        {
+          detail: auth.deps.aiEscalationDetail,
+          runAction: auth.deps.aiRunAction,
+        }
+      );
+      if (!result.ok) {
+        const status = result.error === "bad_request" ? 400 : 502;
+        return c.json(result, status as 400);
+      }
+      return c.json(result);
+    } catch (err) {
+      return mapApiError(c, err);
+    }
+  });
+
+  app.get("/webapp/api/ai/rules", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    try {
+      const assistant = String(c.req.query("assistant") || "all").trim() || "all";
+      const rules = await auth.deps.aiRules(auth.ownerId, assistant);
+      return c.json({ ok: true, rules });
+    } catch (err) {
+      return mapApiError(c, err);
+    }
+  });
+
+  app.post("/webapp/api/ai/rules/action", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    if (!auth.deps.assistantEnabled) {
+      return c.json(
+        {
+          ok: false,
+          error: "assistant_disabled",
+          message: "Режим управления выключен (OWNER_ASSISTANT_ENABLED=false).",
+        },
+        403
+      );
+    }
+    let body: {
+      action?: string;
+      rule_id?: string;
+      assistant?: string;
+      snapshot?: unknown;
+      confirm?: boolean;
+    } = {};
+    try {
+      body = (await c.req.json()) as typeof body;
+    } catch {
+      return c.json({ ok: false, error: "bad_request", message: "Некорректный JSON." }, 400);
+    }
+    const action = typeof body.action === "string" ? body.action.trim() : "";
+    if (!(AI_RULE_ACTIONS as readonly string[]).includes(action)) {
+      return c.json({ ok: false, error: "bad_request", message: "Действие не разрешено." }, 400);
+    }
+    try {
+      const result = await runMiniAppRuleAction(
+        auth.ownerId,
+        {
+          action: action as AiRuleMiniAction,
+          rule_id: typeof body.rule_id === "string" ? body.rule_id : undefined,
+          assistant: typeof body.assistant === "string" ? body.assistant : undefined,
+          snapshot: body.snapshot,
+          confirm: body.confirm === true,
+        },
+        {
+          list: auth.deps.aiRules,
+          detail: auth.deps.aiRuleDetail,
+          createDraft: auth.deps.aiCreateDraft,
+          updateDraft: auth.deps.aiUpdateDraft,
+          runAction: auth.deps.aiRunAction,
+        }
+      );
+      if (!result.ok) {
+        const status =
+          result.error === "needs_confirm" ? 409 : result.error === "bad_request" ? 400 : 502;
+        return c.json(result, status as 400);
+      }
+      return c.json(result);
+    } catch (err) {
+      return mapApiError(c, err);
+    }
+  });
+
+  app.get("/webapp/api/ai/audit", async (c) => {
+    const auth = await requireMiniAppOwner(c);
+    if (!auth.ok) return auth.res;
+    try {
+      const escalationId = String(c.req.query("escalation_id") || "").trim() || undefined;
+      const ruleId = String(c.req.query("rule_id") || "").trim() || undefined;
+      const limitRaw = Number(c.req.query("limit") || 20);
+      const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.trunc(limitRaw), 1), 50) : 20;
+      const data = await auth.deps.aiAudit(auth.ownerId, {
+        escalation_id: escalationId,
+        rule_id: ruleId,
+        limit,
+      });
+      return c.json({ ok: true, ...data });
     } catch (err) {
       return mapApiError(c, err);
     }

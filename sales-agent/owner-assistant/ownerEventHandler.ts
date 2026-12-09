@@ -9,6 +9,9 @@ import {
   OWNER_EVENT_MAX_BYTES,
   verifyOwnerEventSignature,
 } from "../shared/security/ownerSignature.js";
+import { buildEscalationNotifyKeyboard } from "./escalationCards.js";
+import { bindCb, type AiCbStore } from "./aiOpaqueTokens.js";
+import { config } from "../config/env.js";
 
 export type EventStore = {
   /** True when this id was newly recorded; false when it was already seen. */
@@ -25,6 +28,10 @@ export type OwnerEventDeps = {
   ) => Promise<"sent" | "failed">;
   attachActions?: boolean;
   nowMs?: number;
+  /** When set, AI escalation push events get Approve/Dismiss/Handoff oe: buttons. */
+  aiCbStore?: AiCbStore;
+  ownerTelegramId?: string;
+  publicBaseUrl?: string;
 };
 
 export type OwnerEventResult = {
@@ -79,7 +86,31 @@ export async function handleOwnerEvent(
     deps.attachActions !== false
       ? extractActionButtons(event.data.actions)
       : [];
-  const replyMarkup = buildActionInlineKeyboard(actions);
+  let replyMarkup = buildActionInlineKeyboard(actions);
+  // Enrich AI escalation opens/hot with IT oe: controls when HF did not attach oa: tokens.
+  if (
+    !replyMarkup &&
+    deps.attachActions !== false &&
+    deps.aiCbStore &&
+    deps.ownerTelegramId &&
+    (event.type === "ai.escalation.opened" || event.type === "ai.escalation.hot")
+  ) {
+    const escId = String(event.data.escalation_id || event.data.id || "").trim();
+    if (/^[0-9a-f-]{36}$/i.test(escId)) {
+      try {
+        const ownerId = deps.ownerTelegramId;
+        const bind = async (payload: Record<string, unknown>) => {
+          const { data } = await bindCb(deps.aiCbStore!, { kind: "esc", ownerId, payload });
+          return data;
+        };
+        replyMarkup = await buildEscalationNotifyKeyboard(bind, escId, {
+          publicBaseUrl: deps.publicBaseUrl ?? config.publicBaseUrl,
+        });
+      } catch {
+        /* fail open: still deliver text without keyboard */
+      }
+    }
+  }
   const sent = await deps.send(
     formatOwnerEvent(event),
     replyMarkup ? { replyMarkup } : undefined

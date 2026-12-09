@@ -332,6 +332,31 @@ export async function buildEscalationCard(
   return { text: lines.join("\n"), replyMarkup: kb };
 }
 
+/** Compact Approve / Dismiss / Handoff / Open for push notifications. */
+export async function buildEscalationNotifyKeyboard(
+  bind: (payload: Record<string, unknown>) => Promise<string>,
+  escId: string,
+  opts: { publicBaseUrl?: string } = {}
+): Promise<InlineKeyboard> {
+  const kb = new InlineKeyboard()
+    .text(
+      { text: "✅ Approve", style: "success" },
+      await bind({ a: "approve", id: escId, f: "open", s: "newest", p: 0 })
+    )
+    .text(
+      { text: "🗑 Dismiss", style: "danger" },
+      await bind({ a: "dismiss_menu", id: escId, f: "open", s: "newest", p: 0 })
+    )
+    .row()
+    .text("👤 Handoff", await bind({ a: "handoff_human", id: escId, f: "open", s: "newest", p: 0 }))
+    .text("🔎 Открыть", await bind({ a: "view", id: escId, f: "open", s: "newest", p: 0 }));
+  if (opts.publicBaseUrl) {
+    const url = resolveMiniAppUrl(opts.publicBaseUrl, { tab: "queue", queue: "ai" });
+    if (url) kb.row().webApp("📱 Панель AI", url);
+  }
+  return kb;
+}
+
 export function formatDismissReasonsKeyboard(
   bind: (payload: Record<string, unknown>) => Promise<string>,
   escId: string,

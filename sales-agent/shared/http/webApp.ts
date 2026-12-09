@@ -17,6 +17,7 @@ import {
   sendOwnerPrivateText,
 } from "../../messaging/ownerNotify.js";
 import { handleOwnerEvent } from "../../owner-assistant/ownerEventHandler.js";
+import { pgAiCbStore } from "../../owner-assistant/aiOpaqueTokens.js";
 import { handleRenderDeploy } from "../../owner-assistant/renderDeploy.js";
 import {
   renderDisputeEvidence,
@@ -321,6 +322,9 @@ export function createWebApp(deps: { renderEvidence?: DisputeRendererDeps } = {}
         store: pgEventStore,
         send: sendOwnerPrivateText,
         attachActions: config.ownerAssistantEnabled,
+        aiCbStore: pgAiCbStore,
+        ownerTelegramId: config.ownerUserIds[0] || config.ownerUserId || undefined,
+        publicBaseUrl: config.publicBaseUrl,
       }
     );
     return c.json(result.body, result.status as 200);
