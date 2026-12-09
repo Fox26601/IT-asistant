@@ -15,7 +15,6 @@ import { parseOwnerUserIds } from "../../config/env.js";
 import { createWebApp } from "./webApp.js";
 import { pollEscalationsOnce } from "../../sales-manager/escalationPoller.js";
 import {
-  authorizeCron,
   authorizeCronStrict,
   authorizeWebhookSecret,
   unauthorized,
@@ -53,7 +52,7 @@ export function createServerApp(): Hono {
 
   /** Re-assert webhook URL (guards against a legacy host stealing setWebhook). */
   app.get("/cron/telegram-webhook", async (c) => {
-    if (!authorizeCron(c)) {
+    if (!authorizeCronStrict(c)) {
       return c.json({ error: "unauthorized" }, 401);
     }
     try {
@@ -75,14 +74,14 @@ export function createServerApp(): Hono {
   });
 
   app.get("/cron/escalations", async (c) => {
-    if (!authorizeCron(c)) {
+    if (!authorizeCronStrict(c)) {
       return c.json({ error: "unauthorized" }, 401);
     }
     await pollEscalationsOnce();
     return c.json({ ok: true });
   });
   app.post("/cron/escalations", async (c) => {
-    if (!authorizeCron(c)) {
+    if (!authorizeCronStrict(c)) {
       return c.json({ error: "unauthorized" }, 401);
     }
     await pollEscalationsOnce();

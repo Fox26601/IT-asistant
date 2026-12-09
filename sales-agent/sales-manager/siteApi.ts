@@ -346,23 +346,46 @@ export function sanitizePolicyForModel(data: unknown): unknown {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(src)) {
     if (k === "hard_limits") continue;
-    out[k] = stripLimitsText(v);
+    out[k] = stripSensitiveModelFields(v);
   }
   return out;
 }
 
-function stripLimitsText(value: unknown): unknown {
+const SENSITIVE_MODEL_KEY_RE =
+  /email|e_?mail|login|password|passwd|phone|telegram_?(id|user)?|kyc|ssn|passport|secret|token|admin_?(url|path|endpoint)?|internal_url|user_id|userid|account_id|wallet|iban|card|buyer_email|creator_email|limits_text|hard_limits/i;
+
+/**
+ * Deep-strip emails / logins / phones / admin fields from HF tool JSON
+ * before it enters Gemini (booking/customs status, availability, practices).
+ */
+export function sanitizeSiteDataForModel(data: unknown): unknown {
+  return stripSensitiveModelFields(data);
+}
+
+function stripSensitiveModelFields(value: unknown): unknown {
   if (Array.isArray(value)) {
-    return value.map(stripLimitsText);
+    return value.map(stripSensitiveModelFields);
   }
-  if (!value || typeof value !== "object") return value;
+  if (!value || typeof value !== "object") {
+    if (typeof value === "string" && /@/.test(value) && /\.[A-Za-z]{2,}/.test(value)) {
+      // Drop bare email strings that appear as leaf values.
+      if (/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(value.trim())) {
+        return "[redacted]";
+      }
+    }
+    return value;
+  }
   const obj = value as Record<string, unknown>;
   const next: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(obj)) {
-    if (k === "limits_text" || k === "hard_limits") continue;
-    next[k] = stripLimitsText(v);
+    if (SENSITIVE_MODEL_KEY_RE.test(k)) continue;
+    next[k] = stripSensitiveModelFields(v);
   }
   return next;
+}
+
+function stripLimitsText(value: unknown): unknown {
+  return stripSensitiveModelFields(value);
 }
 
 /** Voice-safe HornyFans perimeter (docs/voice/API.md on site). */

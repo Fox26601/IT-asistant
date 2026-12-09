@@ -44,15 +44,12 @@ export function unauthorized(c: Context) {
   return c.json({ error: "unauthorized" }, 401);
 }
 
-/** Vercel Cron: Authorization Bearer CRON_SECRET; platform cron header only when no secret is configured. */
+/**
+ * @deprecated Prefer authorizeCronStrict. Kept for callers that still import it;
+ * never trusts x-vercel-cron alone (header is client-settable).
+ */
 export function authorizeCron(c: HeaderReq): boolean {
-  const secret = config.cronSecret;
-  if (!secret) {
-    return c.req.header("x-vercel-cron") === "1";
-  }
-  // x-vercel-cron is client-settable outside Vercel's edge, so it never substitutes for the secret.
-  const auth = c.req.header("authorization") || "";
-  return safeEqual(auth, `Bearer ${secret}`);
+  return authorizeCronStrict(c);
 }
 
 /** Cron routes that expose order data: CRON_SECRET is mandatory, the platform header alone never suffices. */

@@ -239,6 +239,7 @@ export function assertRuntimeConfig() {
     if (isWeakSecret(config.telegramWebhookSecret)) {
       weak.push("TELEGRAM_WEBHOOK_SECRET");
     }
+    if (isWeakSecret(config.cronSecret)) weak.push("CRON_SECRET");
     if (weak.length) {
       throw new Error(
         `Weak/placeholder secrets in production: ${weak.join(", ")}. Set long random values in Vercel env.`

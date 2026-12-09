@@ -46,6 +46,7 @@ import {
 } from "../security/webhookAuth.js";
 import { clientKey, rateLimit } from "../security/rateLimit.js";
 import { redactSecrets, safeErrorDetail } from "../security/redact.js";
+import { scrubBuyerFacingText } from "../security/aiExfilGuard.js";
 import { clientIpFromHeaders } from "../security/clientIp.js";
 
 /** In-process ops-alert dedupe: fingerprint → last sent ms. */
@@ -478,7 +479,7 @@ export function createWebApp(deps: { renderEvidence?: DisputeRendererDeps } = {}
         mailbox: mailbox.mailbox,
       });
       console.log(
-        `[corp-mail] mailbox=${mailbox.mailbox} provider=${result.provider} to=${body.to.trim()} subject=${body.subject.trim().slice(0, 80)} id=${result.messageId}`
+        `[corp-mail] mailbox=${mailbox.mailbox} provider=${result.provider} to=${scrubBuyerFacingText(body.to.trim())} subject=${body.subject.trim().slice(0, 80)} id=${result.messageId}`
       );
       return c.json({
         ok: true,
