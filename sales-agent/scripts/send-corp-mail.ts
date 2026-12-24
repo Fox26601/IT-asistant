@@ -1,5 +1,8 @@
 /**
- * Send one corp email via Resend (preferred) or SMTP_* fallback.
+ * Send one corp email.
+ * Default mailbox: omit --mailbox, or pass --mailbox default. From is SMTP_FROM via SMTP_*.
+ * Second mailbox: --mailbox kiniks. From is KINIKS_SMTP_FROM.
+ * MAIL_FROM is the Resend From only, and is unused while Resend is unset.
  *
  * Usage:
  *   npx tsx scripts/send-corp-mail.ts --to ADDR --subject "..." --body-file path.md

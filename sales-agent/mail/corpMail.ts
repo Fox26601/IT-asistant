@@ -9,7 +9,7 @@ export type CorpMailPayload = {
   subject: string;
   text: string;
   replyTo?: string;
-  /** Absent means the default SMTP_* / Resend profile. */
+  /** Absent means the default mailbox: SMTP_FROM via SMTP_*. Resend is used only when configured. */
   mailbox?: MailboxId;
 };
 

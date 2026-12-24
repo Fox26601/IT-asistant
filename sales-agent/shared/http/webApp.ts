@@ -384,7 +384,9 @@ export function createWebApp(deps: { renderEvidence?: DisputeRendererDeps } = {}
 
   /**
    * One-off corp outbound mail (PayPal Support, ops).
-   * Auth: x-webhook-secret. Default mailbox: SMTP_* (Resend if configured).
+   * Auth: x-webhook-secret. Default mailbox From is SMTP_FROM via SMTP_*
+   * (Resend only when RESEND_API_KEY is configured). mailbox=kiniks uses
+   * KINIKS_SMTP_FROM. MAIL_FROM is the Resend From only.
    * Optional mailbox: "default" | "kiniks". Unknown value is 400.
    * No SMTP_FROM_NAME.
    */
