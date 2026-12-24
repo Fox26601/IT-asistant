@@ -102,10 +102,11 @@ Repo: GitHub `Fox26601/IT-asistant` (**public**). Root directory: **`sales-agent
 | `SITE_WEBHOOK_SECRET` | same as site `SALES_AGENT_WEBHOOK_SECRET`; also guards `ops-alert`, `site-lead`, `site-message` |
 | `PUBLIC_BASE_URL` | `https://<project>.vercel.app` or custom host — **HTTPS**, **no trailing slash** |
 | `ALLOW_MOCK_INTEGRATIONS` | `true` until Calendar OAuth |
-| `RESEND_API_KEY` | from [resend.com](https://resend.com) (preferred mail) |
-| `MAIL_FROM` | bare `kiniks@symbolicpleasures.com` (or Resend onboarding from) |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM` / `SMTP_TLS_MODE` | default mailbox. From is `SMTP_FROM` = `Danila.foxman@gmail.com` via `SMTP_*` |
+| `KINIKS_SMTP_HOST` / `KINIKS_SMTP_PORT` / `KINIKS_SMTP_TLS_MODE` / `KINIKS_SMTP_USER` / `KINIKS_SMTP_PASSWORD` / `KINIKS_SMTP_FROM` | second mailbox only. From is `KINIKS_SMTP_FROM` = `kiniks@symbolicpleasures.com`. Select with `mailbox=kiniks` |
+| `RESEND_API_KEY` | Resend only. Leave unset unless Resend is configured |
+| `MAIL_FROM` | Resend From only. Unused while Resend is unset. When unset, the default sender is `SMTP_FROM` |
 | `CRON_SECRET` | random; Cron sends `Authorization: Bearer …` |
-| `SMTP_*` | optional fallback only — often blocked on serverless |
 
 Outgoing mail is signed by the team (brand sign-off), never with a personal name, unless the request explicitly names the signer. The rule lives in `SIGNOFF_POLICY` (`sales-manager/agent/prompts.ts`) and in [`AGENTS.md`](../AGENTS.md); `/webhooks/corp-mail` and `npm run mail:send` send the body as given.
 
@@ -134,7 +135,7 @@ Redeploy the site. Form proxy: `POST {SALES_AGENT_URL}/webhooks/site-lead` + `x-
 
 ### Legacy: Render (optional)
 
-[`Dockerfile`](Dockerfile) / [`render.yaml`](render.yaml) still work for a long-running Node process (long-poll or webhook). Prefer Vercel — do not pay Render Starter just for SMTP; use Resend instead.
+[`Dockerfile`](Dockerfile) / [`render.yaml`](render.yaml) still work for a long-running Node process (long-poll or webhook). Prefer Vercel.
 
 ## Owner mail and support replies
 
@@ -144,7 +145,7 @@ Owner-only commands (private chat, allowlisted owner):
 - `/mail to <address> [kiniks|gmail] <text>` drafts a letter to a third-party address (separate confirmation button).
 - `/support` shows the support inbox summary with a reply-draft button per waiting chat; `/reply <ref> <text>` drafts a manual reply.
 
-Every send is a two-step confirmation on the site (`mail.send`, `support.reply_chat`). The default mailbox is the personal Gmail (`SMTP_FROM`) and needs its own confirmation button; `kiniks` (`KINIKS_SMTP_FROM`) is used only when picked or typed. Sending is refused unless `OWNER_MAIL_ENABLED=true`; drafts and the summary keep working. Mail goes out through a policy layer (one recipient, no CR/LF, denylist, no attachments, Postgres quota of `OWNER_MAIL_HOURLY_LIMIT` per hour and `OWNER_MAIL_DAILY_LIMIT` per day). Draft tables `owner_mail_drafts` and `owner_reply_drafts` are created by `ensureSchema()`.
+Every send is a two-step confirmation on the site (`mail.send`, `support.reply_chat`). The default mailbox is the personal Gmail: From is `SMTP_FROM` (`Danila.foxman@gmail.com`) via `SMTP_*`, and it needs its own confirmation button. The kiniks mailbox (`KINIKS_SMTP_FROM` = `kiniks@symbolicpleasures.com`) is used only when picked or typed. `MAIL_FROM` is the Resend From and is unused while Resend is unset. Sending is refused unless `OWNER_MAIL_ENABLED=true`; drafts and the summary keep working. Mail goes out through a policy layer (one recipient, no CR/LF, denylist, no attachments, Postgres quota of `OWNER_MAIL_HOURLY_LIMIT` per hour and `OWNER_MAIL_DAILY_LIMIT` per day). Draft tables `owner_mail_drafts` and `owner_reply_drafts` are created by `ensureSchema()`.
 
 ### Owner dialogue (read-only)
 
@@ -217,16 +218,21 @@ Client commands: `/start`, `/status`.
 
 Ops / PayPal Support mail goes **from this service**, not from HornyFans app code.
 
-**Prefer Resend HTTP** on Vercel (SMTP ports 25/465/587 are often blocked on serverless). SMTP_* remains a fallback for local / VPS.
+Default mailbox: omit `mailbox`, or pass `mailbox=default`. From is `SMTP_FROM` via `SMTP_*`. That From is `Danila.foxman@gmail.com`.
+
+Second mailbox: choose `mailbox=kiniks` explicitly (`POST /webhooks/corp-mail` with `"mailbox":"kiniks"`, or `npm run mail:send -- --mailbox kiniks`). From is `KINIKS_SMTP_FROM` (`kiniks@symbolicpleasures.com`) via `KINIKS_SMTP_*`.
+
+`MAIL_FROM` is the Resend From only. Leave `MAIL_FROM` and `RESEND_API_KEY` unset unless Resend is actually configured. When `MAIL_FROM` is unset, the default sender is `SMTP_FROM`. If both `RESEND_API_KEY` and a From address are set, the default mailbox sends through Resend; `mailbox=kiniks` still uses `KINIKS_SMTP_*`.
 
 | Key | Notes |
 |---|---|
-| `RESEND_API_KEY` | [resend.com](https://resend.com) API key (free tier OK) |
-| `MAIL_FROM` | bare From address (falls back to `SMTP_FROM`) — **no** display-name |
-| `SMTP_HOST` / `PORT` / `USER` / `PASSWORD` / `FROM` | optional fallback |
-| `SMTP_TLS_MODE` | optional: `auto` \| `starttls` \| `ssl` \| `plain` |
+| `SMTP_HOST` / `PORT` / `USER` / `PASSWORD` / `FROM` | default mailbox |
+| `SMTP_TLS_MODE` | `auto` \| `starttls` \| `ssl` \| `plain` |
+| `KINIKS_SMTP_*` | second mailbox; required only when sending as kiniks |
+| `RESEND_API_KEY` | unused while Resend is unset |
+| `MAIL_FROM` | Resend From only; falls back to `SMTP_FROM` when Resend is configured — **no** display-name |
 
-Do **not** set `SMTP_FROM_NAME`. Verify the sending domain (or Resend onboarding domain) in the Resend dashboard before production mail.
+Do **not** set `SMTP_FROM_NAME`. If Resend is used, verify the sending domain (or Resend onboarding domain) in the Resend dashboard before production mail.
 
 ```bash
 npm run mail:send -- --to you@example.com \

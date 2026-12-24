@@ -142,21 +142,22 @@ export const config = {
   /** Protects /cron/* (Vercel Cron Authorization: Bearer CRON_SECRET). */
   cronSecret: required("CRON_SECRET"),
   /**
-   * Prefer Resend HTTP on serverless (SMTP ports often blocked).
-   * From address: MAIL_FROM or SMTP_FROM — bare address only, never SMTP_FROM_NAME.
+   * Resend HTTP. Unused while RESEND_API_KEY is unset.
+   * Resend From is MAIL_FROM. When MAIL_FROM is unset, From falls back to SMTP_FROM.
+   * Bare address only, never SMTP_FROM_NAME.
    */
   resendApiKey: required("RESEND_API_KEY"),
-  /** Corp outbound SMTP fallback (same SMTP_* names as site). Optional until set. */
+  /** Default mailbox SMTP (SMTP_*). From is SMTP_FROM. */
   smtpHost: required("SMTP_HOST"),
   smtpPort: Number(required("SMTP_PORT", "587")) || 587,
   smtpUser: required("SMTP_USER"),
   smtpPassword: required("SMTP_PASSWORD"),
-  /** Bare address only (e.g. kiniks@…); no display-name / SMTP_FROM_NAME. */
+  /** Default mailbox From. Bare address only; no display-name / SMTP_FROM_NAME. */
   smtpFrom: required("SMTP_FROM"),
   /** auto | starttls | ssl | plain — empty = auto (465→ssl, else starttls) */
   smtpTlsMode: required("SMTP_TLS_MODE", "auto").toLowerCase(),
   /**
-   * Second corp mailbox (kiniks@), SMTP only. Selected with mailbox=kiniks.
+   * Second corp mailbox (KINIKS_SMTP_FROM), SMTP only. Selected with mailbox=kiniks.
    * Does not replace SMTP_*. Bare From. No display name.
    */
   kiniksSmtpHost: required("KINIKS_SMTP_HOST"),
@@ -166,7 +167,8 @@ export const config = {
   kiniksSmtpPassword: required("KINIKS_SMTP_PASSWORD"),
   kiniksSmtpFrom: required("KINIKS_SMTP_FROM"),
   /**
-   * Outbound From for Resend (and health display). Bare address only.
+   * Resend From, and default-mailbox From when MAIL_FROM is unset.
+   * MAIL_FROM is unused while Resend is unset. Bare address only.
    * Falls back to SMTP_FROM. Do not set SMTP_FROM_NAME.
    */
   mailFrom: required("MAIL_FROM") || required("SMTP_FROM"),

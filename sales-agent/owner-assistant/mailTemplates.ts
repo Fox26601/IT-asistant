@@ -134,10 +134,10 @@ export function parseMailArgs(raw: string): MailCommand {
 }
 
 export const MAIL_USAGE = [
-  "Письмо клиенту заказа (по умолчанию с личного Gmail, нужно отдельное подтверждение):",
+  "Письмо клиенту заказа (по умолчанию SMTP_FROM, личный Gmail, нужно отдельное подтверждение):",
   "/mail <payment|booking|customs|physical> <id заказа> [текст]",
   "Без текста — выбор шаблона. Первая строка «Тема: …» задаёт тему.",
-  "Ящик kiniks@symbolicpleasures.com: /mail <вид> <id> kiniks <текст>",
+  "Ящик kiniks только явно (KINIKS_SMTP_FROM): /mail <вид> <id> kiniks <текст>",
   "Сторонний адрес (доп. подтверждение): /mail to <адрес> [kiniks] <текст>",
   "Вложений нет. Подпись: Symbolic Pleasures team.",
 ].join("\n");

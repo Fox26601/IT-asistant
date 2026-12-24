@@ -1,6 +1,6 @@
 /**
  * Back-compat re-exports. Prefer importing from `./corpMail.js`.
- * Corp mail prefers Resend HTTP; SMTP is fallback. No SMTP_FROM_NAME.
+ * Default mailbox From is SMTP_FROM via SMTP_*. Resend is used only when configured. No SMTP_FROM_NAME.
  */
 export {
   sendCorpMail,

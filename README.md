@@ -10,6 +10,8 @@ Repo: https://github.com/Fox26601/IT-asistant (public)
 
 UA GovTech job outreach (CSV, letters, SMTP) moved to a separate repo (`ua-govtech-outreach`).
 
+Corp outbound mail: default From is `SMTP_FROM` (`Danila.foxman@gmail.com`) via `SMTP_*`. The kiniks address (`KINIKS_SMTP_FROM`) is the second mailbox and must be chosen with `mailbox=kiniks`. `MAIL_FROM` is the Resend From and is unused while Resend is unset. Details: [`sales-agent/README.md`](sales-agent/README.md) and [`AGENTS.md`](AGENTS.md).
+
 ---
 
 ## Quick start
