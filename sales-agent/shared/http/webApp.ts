@@ -28,11 +28,18 @@ import { pgEventStore } from "../../owner-assistant/stores.js";
 import {
   sendCorpMail,
   validateCorpMailHeaders,
+  decodeCorpMailAttachments,
   mailConfigured,
   mailStatus,
   kiniksSmtpConfigured,
   resolveMailbox,
+  type CorpMailAttachment,
 } from "../../mail/corpMail.js";
+import {
+  RESUME_PDF_FILENAME,
+  ResumePdfError,
+  downloadResumePdf,
+} from "../../mail/resumePdf.js";
 import { voiceTurnWebhook } from "../../messaging/voice/gateway.js";
 import {
   isOwnerMailSuspended,
@@ -404,6 +411,8 @@ export function createWebApp(deps: { renderEvidence?: DisputeRendererDeps } = {}
       replyTo?: string;
       confirm?: string;
       mailbox?: unknown;
+      attachResume?: unknown;
+      attachments?: unknown;
     } = {};
     try {
       body = (await c.req.json()) as typeof body;
@@ -449,6 +458,35 @@ export function createWebApp(deps: { renderEvidence?: DisputeRendererDeps } = {}
       return c.json({ error: headerError }, 400);
     }
 
+    if (
+      body.attachResume !== undefined &&
+      body.attachResume !== true &&
+      body.attachResume !== false
+    ) {
+      return c.json({ error: "invalid_attach_resume" }, 400);
+    }
+
+    const decoded = decodeCorpMailAttachments(body.attachments);
+    if (!decoded.ok) {
+      return c.json({ error: decoded.error }, 400);
+    }
+    const attachments: CorpMailAttachment[] = [...(decoded.attachments ?? [])];
+
+    if (body.attachResume === true) {
+      try {
+        const pdf = await downloadResumePdf();
+        attachments.push({
+          filename: RESUME_PDF_FILENAME,
+          content: pdf,
+          contentType: "application/pdf",
+        });
+      } catch (err) {
+        const code =
+          err instanceof ResumePdfError ? err.code : "resume_pdf_download_failed";
+        return c.json({ error: code }, 400);
+      }
+    }
+
     if (mailbox.mailbox === "kiniks" && !kiniksSmtpConfigured()) {
       return c.json(
         {
@@ -479,6 +517,7 @@ export function createWebApp(deps: { renderEvidence?: DisputeRendererDeps } = {}
         text: body.text,
         replyTo: body.replyTo,
         mailbox: mailbox.mailbox,
+        ...(attachments.length ? { attachments } : {}),
       });
       console.log(
         `[corp-mail] mailbox=${mailbox.mailbox} provider=${result.provider} to=${scrubBuyerFacingText(body.to.trim())} subject=${body.subject.trim().slice(0, 80)} id=${result.messageId}`

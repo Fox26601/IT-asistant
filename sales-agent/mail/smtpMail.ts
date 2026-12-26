@@ -11,5 +11,6 @@ export {
   resendConfigured,
   preferredMailProvider,
   type CorpMailPayload,
+  type CorpMailAttachment,
   type MailProvider,
 } from "./corpMail.js";

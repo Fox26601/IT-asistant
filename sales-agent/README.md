@@ -234,15 +234,27 @@ Second mailbox: choose `mailbox=kiniks` explicitly (`POST /webhooks/corp-mail` w
 
 Do **not** set `SMTP_FROM_NAME`. If Resend is used, verify the sending domain (or Resend onboarding domain) in the Resend dashboard before production mail.
 
+Corp-mail can attach a PDF. Job applications use `--attach-resume` or `"attachResume": true`, which downloads `Daniil_Gorlov_CV.pdf` and refuses the send if the file is missing, not a PDF, or not the canonical resume. Owner-confirmed mail still forbids attachments.
+
 ```bash
 npm run mail:send -- --to you@example.com \
   --subject "IT-asistant mail smoke" \
   --body-file ./body.txt
 
+npm run mail:send -- --to you@example.com \
+  --subject "Job application" \
+  --body-file ./body.txt \
+  --attach-resume
+
 curl -X POST "$PUBLIC_BASE_URL/webhooks/corp-mail" \
   -H "Content-Type: application/json" \
   -H "x-webhook-secret: $WEBHOOK_SECRET" \
   -d '{"to":"…","subject":"…","text":"…","confirm":"SEND"}'
+
+curl -X POST "$PUBLIC_BASE_URL/webhooks/corp-mail" \
+  -H "Content-Type: application/json" \
+  -H "x-webhook-secret: $WEBHOOK_SECRET" \
+  -d '{"to":"…","subject":"…","text":"…","confirm":"SEND","attachResume":true}'
 ```
 
 `GET /health/details` (with `x-webhook-secret`) → `mail.configured` / `mail.provider` (`resend` \| `smtp`).

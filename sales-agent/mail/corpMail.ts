@@ -1,8 +1,20 @@
 import nodemailer from "nodemailer";
 import { config } from "../config/env.js";
+import {
+  RESUME_PDF_FILENAME,
+  ResumePdfError,
+  assertResumePdf,
+  looksLikePdf,
+} from "./resumePdf.js";
 
 export const MAILBOXES = ["default", "kiniks"] as const;
 export type MailboxId = (typeof MAILBOXES)[number];
+
+export type CorpMailAttachment = {
+  filename: string;
+  content: Buffer;
+  contentType?: string;
+};
 
 export type CorpMailPayload = {
   to: string;
@@ -11,6 +23,7 @@ export type CorpMailPayload = {
   replyTo?: string;
   /** Absent means the default mailbox: SMTP_FROM via SMTP_*. Resend is used only when configured. */
   mailbox?: MailboxId;
+  attachments?: CorpMailAttachment[];
 };
 
 /** Absent or blank selects default. Any other value is rejected. */
@@ -31,6 +44,9 @@ const SINGLE_ADDRESS_RE = /^[^\s@<>(),;:"\\[\]]+@[^\s@<>(),;:"\\[\]]+\.[^\s@<>()
 const LINE_BREAK_RE = /[\r\n\u2028\u2029]/;
 const MAX_ADDRESS_LENGTH = 254;
 const MAX_SUBJECT_LENGTH = 300;
+const MAX_ATTACHMENTS = 3;
+const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+const ATTACHMENT_FILENAME_RE = /^[A-Za-z0-9._-]+\.pdf$/i;
 
 /** Returns an error code, or null when recipient and header fields are safe. */
 export function validateCorpMailHeaders(
@@ -54,6 +70,97 @@ export function validateCorpMailHeaders(
     }
   }
   return null;
+}
+
+/**
+ * Returns an error code, or null when attachments are absent or safe to send.
+ * A requested PDF that is missing, empty, or not a PDF is rejected — never dropped.
+ */
+export function validateCorpMailAttachments(
+  attachments: unknown
+): string | null {
+  if (attachments == null) return null;
+  if (!Array.isArray(attachments)) return "invalid_attachments";
+  if (attachments.length === 0) return null;
+  if (attachments.length > MAX_ATTACHMENTS) return "invalid_attachments";
+
+  for (const raw of attachments) {
+    if (!raw || typeof raw !== "object") return "invalid_attachments";
+    const item = raw as Partial<CorpMailAttachment>;
+    const filename = item.filename;
+    const content = item.content;
+    if (typeof filename !== "string" || LINE_BREAK_RE.test(filename)) {
+      return "invalid_attachments";
+    }
+    if (!ATTACHMENT_FILENAME_RE.test(filename) || filename.length > 120) {
+      return "invalid_attachments";
+    }
+    if (item.contentType != null && item.contentType !== "application/pdf") {
+      return "invalid_attachments";
+    }
+    if (!Buffer.isBuffer(content) || content.length === 0) {
+      return "attachment_missing";
+    }
+    if (content.length > MAX_ATTACHMENT_BYTES) return "invalid_attachments";
+    if (!looksLikePdf(content)) return "attachment_not_pdf";
+    if (filename === RESUME_PDF_FILENAME) {
+      try {
+        assertResumePdf(content);
+      } catch (err) {
+        if (err instanceof ResumePdfError) return err.code;
+        return "resume_pdf_invalid";
+      }
+    }
+  }
+  return null;
+}
+
+function nodemailerAttachments(
+  attachments: CorpMailAttachment[] | undefined
+): Array<{ filename: string; content: Buffer; contentType: string }> | undefined {
+  if (!attachments?.length) return undefined;
+  return attachments.map((a) => ({
+    filename: a.filename,
+    content: a.content,
+    contentType: a.contentType || "application/pdf",
+  }));
+}
+
+/** Decode JSON attachments from the corp-mail webhook. Missing content is an error. */
+export function decodeCorpMailAttachments(
+  raw: unknown
+):
+  | { ok: true; attachments?: CorpMailAttachment[] }
+  | { ok: false; error: string } {
+  if (raw == null) return { ok: true };
+  if (!Array.isArray(raw)) return { ok: false, error: "invalid_attachments" };
+  const attachments: CorpMailAttachment[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") {
+      return { ok: false, error: "invalid_attachments" };
+    }
+    const rec = item as { filename?: unknown; contentBase64?: unknown; content?: unknown };
+    const filename = rec.filename;
+    const encoded =
+      typeof rec.contentBase64 === "string"
+        ? rec.contentBase64
+        : typeof rec.content === "string"
+          ? rec.content
+          : null;
+    if (typeof filename !== "string" || encoded == null) {
+      return { ok: false, error: "invalid_attachments" };
+    }
+    const content = Buffer.from(encoded, "base64");
+    if (!content.length) return { ok: false, error: "attachment_missing" };
+    attachments.push({
+      filename,
+      content,
+      contentType: "application/pdf",
+    });
+  }
+  const error = validateCorpMailAttachments(attachments);
+  if (error) return { ok: false, error };
+  return { ok: true, attachments };
 }
 
 export type MailProvider = "resend" | "smtp";
@@ -194,6 +301,14 @@ async function sendViaResend(payload: CorpMailPayload): Promise<{
       subject,
       text,
       reply_to: replyTo,
+      ...(payload.attachments?.length
+        ? {
+            attachments: payload.attachments.map((a) => ({
+              filename: a.filename,
+              content: a.content.toString("base64"),
+            })),
+          }
+        : {}),
     }),
   });
 
@@ -243,12 +358,14 @@ async function sendViaSmtp(
   });
 
   try {
+    const attachments = nodemailerAttachments(payload.attachments);
     const info = await transporter.sendMail({
       from: settings.from,
       to,
       subject,
       text,
       replyTo: payload.replyTo?.trim() || settings.from,
+      ...(attachments ? { attachments } : {}),
     });
     return { messageId: String(info.messageId || ""), provider: "smtp" };
   } catch (err) {
@@ -284,6 +401,8 @@ export async function sendCorpMail(payload: CorpMailPayload): Promise<{
   }
   const headerError = validateCorpMailHeaders(payload);
   if (headerError) throw new Error(headerError);
+  const attachmentError = validateCorpMailAttachments(payload.attachments);
+  if (attachmentError) throw new Error(attachmentError);
 
   const mailbox = payload.mailbox ?? "default";
   if (mailbox === "kiniks") {
