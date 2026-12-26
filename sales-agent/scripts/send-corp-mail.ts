@@ -6,6 +6,8 @@
  *
  * Usage:
  *   npx tsx scripts/send-corp-mail.ts --to ADDR --subject "..." --body-file path.md
+ *   npx tsx scripts/send-corp-mail.ts --to ADDR --subject "..." --body-file path.md --attach-resume
+ *   npx tsx scripts/send-corp-mail.ts --to ADDR --subject "..." --body-file path.md --attach path.pdf
  *   npx tsx scripts/send-corp-mail.ts --to ADDR --subject "..." --body-file path.md --dry-run
  *
  * Or pipe text on stdin when --body-file is omitted.
@@ -19,7 +21,15 @@ import {
   mailStatus,
   kiniksSmtpConfigured,
   resolveMailbox,
+  type CorpMailAttachment,
 } from "../mail/corpMail.js";
+import {
+  RESUME_PDF_FILENAME,
+  ResumePdfError,
+  downloadResumePdf,
+  loadPdfAttachmentFromPath,
+  sha256Hex,
+} from "../mail/resumePdf.js";
 
 function argValue(flag: string): string | undefined {
   const i = process.argv.indexOf(flag);
@@ -45,6 +55,8 @@ async function main() {
   const bodyFile = argValue("--body-file");
   const replyTo = argValue("--reply-to")?.trim();
   const dryRun = hasFlag("--dry-run");
+  const attachResume = hasFlag("--attach-resume");
+  const attachPath = argValue("--attach");
   const mailboxRaw = argValue("--mailbox");
   const resolved = resolveMailbox(mailboxRaw);
   if (!resolved.ok) {
@@ -55,7 +67,7 @@ async function main() {
 
   if (!to || !subject) {
     console.error(
-      "Usage: tsx scripts/send-corp-mail.ts --to ADDR --subject TEXT [--body-file PATH] [--reply-to ADDR] [--mailbox default|kiniks] [--dry-run]"
+      "Usage: tsx scripts/send-corp-mail.ts --to ADDR --subject TEXT [--body-file PATH] [--reply-to ADDR] [--mailbox default|kiniks] [--attach-resume] [--attach PATH] [--dry-run]"
     );
     process.exit(2);
   }
@@ -72,15 +84,38 @@ async function main() {
     process.exit(2);
   }
 
+  const attachments: CorpMailAttachment[] = [];
+  try {
+    if (attachPath) {
+      attachments.push(await loadPdfAttachmentFromPath(resolve(process.cwd(), attachPath)));
+    }
+    if (attachResume) {
+      const pdf = await downloadResumePdf();
+      attachments.push({
+        filename: RESUME_PDF_FILENAME,
+        content: pdf,
+        contentType: "application/pdf",
+      });
+    }
+  } catch (err) {
+    const code = err instanceof ResumePdfError ? err.code : "attachment_invalid";
+    console.error(`[corp-mail] attachment refused: ${code}`);
+    process.exit(2);
+  }
+
   const from =
     mailbox === "kiniks" ? config.kiniksSmtpFrom : config.mailFrom;
   console.log("[corp-mail] status:", JSON.stringify(mailStatus()));
   console.log(`[corp-mail] mailbox=${mailbox} from=${from} to=${to}`);
   console.log(`[corp-mail] subject=${subject}`);
+  for (const a of attachments) {
+    console.log(
+      `[corp-mail] attachment filename=${a.filename} bytes=${a.content.length} sha256=${sha256Hex(a.content)}`
+    );
+  }
 
   if (dryRun) {
-    console.log("[corp-mail] dry-run — not sending. Body preview:\n");
-    console.log(text.slice(0, 2000));
+    console.log("[corp-mail] dry-run — not sending.");
     process.exit(0);
   }
 
@@ -95,7 +130,14 @@ async function main() {
     process.exit(1);
   }
 
-  const result = await sendCorpMail({ to, subject, text, replyTo, mailbox });
+  const result = await sendCorpMail({
+    to,
+    subject,
+    text,
+    replyTo,
+    mailbox,
+    ...(attachments.length ? { attachments } : {}),
+  });
   console.log(
     `[corp-mail] ok provider=${result.provider} messageId=${result.messageId}`
   );
