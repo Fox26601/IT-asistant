@@ -61,7 +61,7 @@ export const pgAiFlowStore: AiFlowStore = {
       await ensureSchema();
       const rows = (await getSql()`
         SELECT owner_id, kind, payload_json, expires_at
-        FROM owner_flow_state
+        FROM it_assistant.owner_flow_state
         WHERE owner_id = ${ownerId} AND expires_at > NOW()
         LIMIT 1
       `) as Array<{
@@ -93,7 +93,7 @@ export const pgAiFlowStore: AiFlowStore = {
       const expiresIso = new Date(state.expiresAt).toISOString();
       const payloadJson = JSON.stringify(state.payload);
       await getSql()`
-        INSERT INTO owner_flow_state (owner_id, kind, payload_json, expires_at, updated_at)
+        INSERT INTO it_assistant.owner_flow_state (owner_id, kind, payload_json, expires_at, updated_at)
         VALUES (
           ${state.ownerId},
           ${state.kind},
@@ -114,7 +114,7 @@ export const pgAiFlowStore: AiFlowStore = {
   async clear(ownerId) {
     try {
       await ensureSchema();
-      await getSql()`DELETE FROM owner_flow_state WHERE owner_id = ${ownerId}`;
+      await getSql()`DELETE FROM it_assistant.owner_flow_state WHERE owner_id = ${ownerId}`;
     } catch {
       /* best-effort */
     }

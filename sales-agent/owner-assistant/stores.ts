@@ -5,7 +5,7 @@ export const pgEventStore: EventStore = {
   async claim(eventId, source) {
     await ensureSchema();
     const rows = await getSql()`
-      INSERT INTO owner_notified_events (event_id, source, created_at)
+      INSERT INTO it_assistant.owner_notified_events (event_id, source, created_at)
       VALUES (${eventId}, ${source}, ${new Date().toISOString()})
       ON CONFLICT (event_id) DO NOTHING
       RETURNING event_id
@@ -14,7 +14,7 @@ export const pgEventStore: EventStore = {
   },
   async release(eventId) {
     await ensureSchema();
-    await getSql()`DELETE FROM owner_notified_events WHERE event_id = ${eventId}`;
+    await getSql()`DELETE FROM it_assistant.owner_notified_events WHERE event_id = ${eventId}`;
   },
 };
 
@@ -29,7 +29,7 @@ export const pgReminderStore: ReminderStore = {
     if (!keys.length) return [];
     await ensureSchema();
     const rows = (await getSql()`
-      SELECT item_key, last_sent_at FROM owner_reminder_state WHERE item_key = ANY(${keys})
+      SELECT item_key, last_sent_at FROM it_assistant.owner_reminder_state WHERE item_key = ANY(${keys})
     `) as Array<{ item_key: string; last_sent_at: string }>;
     const last = new Map(rows.map((r) => [r.item_key, Date.parse(r.last_sent_at)]));
     return keys.filter((k) => {
@@ -43,7 +43,7 @@ export const pgReminderStore: ReminderStore = {
     const iso = new Date(nowMs).toISOString();
     for (const key of keys) {
       await getSql()`
-        INSERT INTO owner_reminder_state (item_key, last_sent_at) VALUES (${key}, ${iso})
+        INSERT INTO it_assistant.owner_reminder_state (item_key, last_sent_at) VALUES (${key}, ${iso})
         ON CONFLICT (item_key) DO UPDATE SET last_sent_at = EXCLUDED.last_sent_at
       `;
     }

@@ -32,7 +32,7 @@ export async function trackEscalation(input: {
   await ensureSchema();
   const now = new Date().toISOString();
   await getSql()`
-    INSERT INTO escalations
+    INSERT INTO it_assistant.escalations
       (escalation_id, session_id, question, status, answer, created_at, updated_at, delivered_at)
     VALUES (
       ${input.escalationId},
@@ -47,7 +47,7 @@ export async function trackEscalation(input: {
     ON CONFLICT (escalation_id, session_id) DO UPDATE SET
       question = EXCLUDED.question,
       status = CASE
-        WHEN escalations.status IN ('delivered', 'answered', 'dismissed') THEN escalations.status
+        WHEN it_assistant.escalations.status IN ('delivered', 'answered', 'dismissed') THEN it_assistant.escalations.status
         ELSE 'pending'
       END,
       updated_at = EXCLUDED.updated_at
@@ -71,7 +71,7 @@ export async function getEscalation(
 ): Promise<EscalationRecord | null> {
   await ensureSchema();
   const rows = await getSql()`
-    SELECT * FROM escalations
+    SELECT * FROM it_assistant.escalations
     WHERE escalation_id = ${escalationId} AND session_id = ${sessionId}
     LIMIT 1
   `;
@@ -82,7 +82,7 @@ export async function getEscalation(
 export async function listPendingEscalations(): Promise<EscalationRecord[]> {
   await ensureSchema();
   const rows = await getSql()`
-    SELECT * FROM escalations
+    SELECT * FROM it_assistant.escalations
     WHERE status IN ('pending', 'answered')
     ORDER BY created_at ASC
   `;
@@ -92,7 +92,7 @@ export async function listPendingEscalations(): Promise<EscalationRecord[]> {
 export async function listPendingEscalationIds(): Promise<string[]> {
   await ensureSchema();
   const rows = await getSql()`
-    SELECT DISTINCT escalation_id FROM escalations
+    SELECT DISTINCT escalation_id FROM it_assistant.escalations
     WHERE status = 'pending'
   `;
   return (rows as { escalation_id: string }[]).map((r) =>
@@ -105,7 +105,7 @@ export async function listPendingEscalationIdsForSession(
 ): Promise<string[]> {
   await ensureSchema();
   const rows = await getSql()`
-    SELECT escalation_id FROM escalations
+    SELECT escalation_id FROM it_assistant.escalations
     WHERE session_id = ${sessionId} AND status = 'pending'
     ORDER BY created_at ASC
   `;
@@ -119,7 +119,7 @@ export async function sessionsForEscalationId(
 ): Promise<EscalationRecord[]> {
   await ensureSchema();
   const rows = await getSql()`
-    SELECT * FROM escalations WHERE escalation_id = ${escalationId}
+    SELECT * FROM it_assistant.escalations WHERE escalation_id = ${escalationId}
   `;
   return (rows as Record<string, unknown>[]).map(rowToRecord);
 }
@@ -131,7 +131,7 @@ export async function markAnswered(
   await ensureSchema();
   const now = new Date().toISOString();
   await getSql()`
-    UPDATE escalations SET
+    UPDATE it_assistant.escalations SET
       status = CASE WHEN status = 'delivered' THEN 'delivered' ELSE 'answered' END,
       answer = ${answer},
       updated_at = ${now}
@@ -144,7 +144,7 @@ export async function markDismissed(escalationId: string): Promise<void> {
   await ensureSchema();
   const now = new Date().toISOString();
   await getSql()`
-    UPDATE escalations SET
+    UPDATE it_assistant.escalations SET
       status = CASE WHEN status = 'delivered' THEN 'delivered' ELSE 'dismissed' END,
       updated_at = ${now}
     WHERE escalation_id = ${escalationId}
@@ -159,7 +159,7 @@ export async function markDelivered(
   await ensureSchema();
   const now = new Date().toISOString();
   await getSql()`
-    UPDATE escalations SET
+    UPDATE it_assistant.escalations SET
       status = 'delivered',
       delivered_at = ${now},
       updated_at = ${now}
@@ -174,7 +174,7 @@ export async function markFailed(
   await ensureSchema();
   const now = new Date().toISOString();
   await getSql()`
-    UPDATE escalations SET
+    UPDATE it_assistant.escalations SET
       status = 'failed',
       updated_at = ${now}
     WHERE escalation_id = ${escalationId} AND session_id = ${sessionId}

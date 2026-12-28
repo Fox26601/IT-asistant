@@ -62,7 +62,7 @@ export async function getOpenSession(
 ): Promise<Session | null> {
   await ensureSchema();
   const rows = await getSql()`
-    SELECT * FROM sessions
+    SELECT * FROM it_assistant.sessions
     WHERE channel = ${channel}
       AND external_user_id = ${externalUserId}
       AND status = 'open'
@@ -76,7 +76,7 @@ export async function getOpenSession(
 export async function getSessionById(id: string): Promise<Session | null> {
   await ensureSchema();
   const rows = await getSql()`
-    SELECT * FROM sessions WHERE id = ${id} LIMIT 1
+    SELECT * FROM it_assistant.sessions WHERE id = ${id} LIMIT 1
   `;
   const row = rows[0] as Record<string, unknown> | undefined;
   return row ? rowToSession(row) : null;
@@ -102,7 +102,7 @@ export async function createSession(
   const slotsJson = JSON.stringify(session.slots);
   const messagesJson = JSON.stringify(session.messages);
   await getSql()`
-    INSERT INTO sessions
+    INSERT INTO it_assistant.sessions
       (id, channel, external_user_id, status, slots_json, messages_json, calendar_event_id, created_at, updated_at)
     VALUES (
       ${session.id},
@@ -126,7 +126,7 @@ export async function saveSession(session: Session): Promise<void> {
   const messagesJson = JSON.stringify(session.messages);
   const calendarEventId = session.calendarEventId ?? null;
   await getSql()`
-    UPDATE sessions SET
+    UPDATE it_assistant.sessions SET
       status = ${session.status},
       slots_json = ${slotsJson},
       messages_json = ${messagesJson},
@@ -134,6 +134,47 @@ export async function saveSession(session: Session): Promise<void> {
       updated_at = ${session.updatedAt}
     WHERE id = ${session.id}
   `;
+}
+
+/** Insert an empty open session with a known id. Existing rows are left unchanged. */
+export async function ensureSessionWithId(input: {
+  id: string;
+  channel: Session["channel"];
+  externalUserId: string;
+}): Promise<Session> {
+  const existing = await getSessionById(input.id);
+  if (existing) return existing;
+  await ensureSchema();
+  const now = new Date().toISOString();
+  const session: Session = {
+    id: input.id,
+    channel: input.channel,
+    externalUserId: input.externalUserId,
+    status: "open",
+    slots: {},
+    messages: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+  const slotsJson = JSON.stringify(session.slots);
+  const messagesJson = JSON.stringify(session.messages);
+  await getSql()`
+    INSERT INTO it_assistant.sessions
+      (id, channel, external_user_id, status, slots_json, messages_json, calendar_event_id, created_at, updated_at)
+    VALUES (
+      ${session.id},
+      ${session.channel},
+      ${session.externalUserId},
+      ${session.status},
+      ${slotsJson},
+      ${messagesJson},
+      NULL,
+      ${session.createdAt},
+      ${session.updatedAt}
+    )
+    ON CONFLICT (id) DO NOTHING
+  `;
+  return (await getSessionById(input.id)) || session;
 }
 
 export async function getOrCreateOpenSession(

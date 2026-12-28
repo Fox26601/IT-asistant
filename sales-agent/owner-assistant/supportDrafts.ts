@@ -126,7 +126,7 @@ export const pgReplyDraftStore: ReplyDraftStore = {
   async create(d) {
     await ensureSchema();
     await getSql()`
-      INSERT INTO owner_reply_drafts
+      INSERT INTO it_assistant.owner_reply_drafts
         (id, owner_id, thread_id, body, content_hash, source, status, created_at, updated_at, expires_at)
       VALUES
         (${d.id}, ${d.ownerId}, ${d.threadId}, ${d.body}, ${d.contentHash}, ${d.source}, ${d.status},
@@ -136,14 +136,14 @@ export const pgReplyDraftStore: ReplyDraftStore = {
   async get(id, ownerId) {
     await ensureSchema();
     const rows = (await getSql()`
-      SELECT * FROM owner_reply_drafts WHERE id = ${id} AND owner_id = ${ownerId} LIMIT 1
+      SELECT * FROM it_assistant.owner_reply_drafts WHERE id = ${id} AND owner_id = ${ownerId} LIMIT 1
     `) as Row[];
     return rows[0] ? rowToReply(rows[0]) : null;
   },
   async claim(id, ownerId, nowMs) {
     await ensureSchema();
     const rows = (await getSql()`
-      UPDATE owner_reply_drafts SET status = 'sending', updated_at = NOW()
+      UPDATE it_assistant.owner_reply_drafts SET status = 'sending', updated_at = NOW()
       WHERE id = ${id} AND owner_id = ${ownerId} AND status = 'draft'
         AND expires_at > ${new Date(nowMs).toISOString()}
       RETURNING *
@@ -153,7 +153,7 @@ export const pgReplyDraftStore: ReplyDraftStore = {
   async setStatus(id, from, to) {
     await ensureSchema();
     const rows = await getSql()`
-      UPDATE owner_reply_drafts SET status = ${to}, updated_at = NOW()
+      UPDATE it_assistant.owner_reply_drafts SET status = ${to}, updated_at = NOW()
       WHERE id = ${id} AND status = ${from} RETURNING id
     `;
     return rows.length > 0;

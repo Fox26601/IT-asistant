@@ -13,7 +13,7 @@ const { authorizeCronStrict } = await import("../security/webhookAuth.js");
 const app = createServerApp();
 
 test("owner cron routes refuse requests when CRON_SECRET is unset, even with the platform header", async () => {
-  for (const path of ["/cron/owner-digest", "/cron/owner-stuck"]) {
+  for (const path of ["/cron/owner-digest", "/cron/owner-stuck", "/cron/rebuild-followups"]) {
     const res = await app.request(path, { headers: { "x-vercel-cron": "1" } });
     assert.equal(res.status, 401, path);
   }

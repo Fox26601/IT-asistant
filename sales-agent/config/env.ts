@@ -135,7 +135,7 @@ export const config = {
   dataDir: process.env.VERCEL
     ? "/tmp/sales-agent-data"
     : resolve(import.meta.dirname, "../data"),
-  /** Neon / Vercel Postgres connection string. */
+  /** Postgres DSN for it_assistant (HornyFans). DATABASE_URL, else POSTGRES_URL. */
   databaseUrl: required("DATABASE_URL") || required("POSTGRES_URL"),
   /** True when running on Vercel serverless (no long-poll / no setInterval poller). */
   isVercel: Boolean(process.env.VERCEL),

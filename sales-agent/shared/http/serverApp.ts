@@ -14,6 +14,7 @@ import { applyOwnerBotProfile } from "../../messaging/botProfile.js";
 import { parseOwnerUserIds } from "../../config/env.js";
 import { createWebApp } from "./webApp.js";
 import { pollEscalationsOnce } from "../../sales-manager/escalationPoller.js";
+import { rebuildFollowups } from "../../sales-manager/rebuildFollowups.js";
 import {
   authorizeCronStrict,
   authorizeWebhookSecret,
@@ -86,6 +87,32 @@ export function createServerApp(): Hono {
     }
     await pollEscalationsOnce();
     return c.json({ ok: true });
+  });
+
+  /** One-shot cutover rebuild. Reads HornyFans followups; does not read Neon. */
+  app.get("/cron/rebuild-followups", async (c) => {
+    if (!authorizeCronStrict(c)) {
+      return c.json({ error: "unauthorized" }, 401);
+    }
+    try {
+      const result = await rebuildFollowups();
+      return c.json({ ok: true, ...result });
+    } catch (err) {
+      console.error("[cron rebuild-followups]", redactSecrets(err));
+      return c.json({ ok: false, error: "rebuild_failed" }, 502);
+    }
+  });
+  app.post("/cron/rebuild-followups", async (c) => {
+    if (!authorizeCronStrict(c)) {
+      return c.json({ error: "unauthorized" }, 401);
+    }
+    try {
+      const result = await rebuildFollowups();
+      return c.json({ ok: true, ...result });
+    } catch (err) {
+      console.error("[cron rebuild-followups]", redactSecrets(err));
+      return c.json({ ok: false, error: "rebuild_failed" }, 502);
+    }
   });
 
   app.get("/cron/owner-digest", async (c) => {

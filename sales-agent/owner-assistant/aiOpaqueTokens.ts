@@ -70,7 +70,7 @@ export const pgAiCbStore: AiCbStore = {
     const expiresIso = new Date(token.expiresAt).toISOString();
     const payloadJson = JSON.stringify(token.payload);
     await getSql()`
-      INSERT INTO owner_ai_cb_tokens (id, kind, owner_id, payload_json, expires_at)
+      INSERT INTO it_assistant.owner_ai_cb_tokens (id, kind, owner_id, payload_json, expires_at)
       VALUES (
         ${token.id},
         ${token.kind},
@@ -89,7 +89,7 @@ export const pgAiCbStore: AiCbStore = {
     await ensureSchema();
     const rows = (await getSql()`
       SELECT id, kind, owner_id, payload_json, expires_at
-      FROM owner_ai_cb_tokens
+      FROM it_assistant.owner_ai_cb_tokens
       WHERE id = ${id} AND owner_id = ${ownerId} AND expires_at > NOW()
       LIMIT 1
     `) as Array<{
