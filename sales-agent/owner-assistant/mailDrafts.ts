@@ -187,7 +187,7 @@ function rowToDraft(r: Row): MailDraft {
 async function getPgDraft(id: string, ownerId: string): Promise<MailDraft | null> {
   await ensureSchema();
   const rows = (await getSql()`
-    SELECT * FROM owner_mail_drafts WHERE id = ${id} AND owner_id = ${ownerId} LIMIT 1
+    SELECT * FROM it_assistant.owner_mail_drafts WHERE id = ${id} AND owner_id = ${ownerId} LIMIT 1
   `) as Row[];
   return rows[0] ? rowToDraft(rows[0]) : null;
 }
@@ -197,7 +197,7 @@ export const pgMailDraftStore: MailDraftStore = {
     await ensureSchema();
     const now = new Date().toISOString();
     await getSql()`
-      INSERT INTO owner_mail_drafts
+      INSERT INTO it_assistant.owner_mail_drafts
         (id, owner_id, mailbox, to_addr, recipient_kind, order_kind, order_id, subject, body,
          content_hash, external_ack, default_ack, status, created_at, updated_at, expires_at)
       VALUES
@@ -213,7 +213,7 @@ export const pgMailDraftStore: MailDraftStore = {
     if (!cur || cur.status !== "draft") return null;
     const hash = draftHash({ ...cur, mailbox });
     const rows = (await getSql()`
-      UPDATE owner_mail_drafts
+      UPDATE it_assistant.owner_mail_drafts
       SET mailbox = ${mailbox}, default_ack = FALSE, content_hash = ${hash}, updated_at = NOW()
       WHERE id = ${id} AND owner_id = ${ownerId} AND status = 'draft'
       RETURNING *
@@ -225,10 +225,10 @@ export const pgMailDraftStore: MailDraftStore = {
     const rows = (
       which === "external"
         ? await getSql()`
-            UPDATE owner_mail_drafts SET external_ack = TRUE, updated_at = NOW()
+            UPDATE it_assistant.owner_mail_drafts SET external_ack = TRUE, updated_at = NOW()
             WHERE id = ${id} AND owner_id = ${ownerId} AND status = 'draft' RETURNING *`
         : await getSql()`
-            UPDATE owner_mail_drafts SET default_ack = TRUE, updated_at = NOW()
+            UPDATE it_assistant.owner_mail_drafts SET default_ack = TRUE, updated_at = NOW()
             WHERE id = ${id} AND owner_id = ${ownerId} AND status = 'draft' RETURNING *`
     ) as Row[];
     return rows[0] ? rowToDraft(rows[0]) : null;
@@ -236,7 +236,7 @@ export const pgMailDraftStore: MailDraftStore = {
   async claimForSend(id, ownerId, nowMs) {
     await ensureSchema();
     const rows = (await getSql()`
-      UPDATE owner_mail_drafts SET status = 'sending', updated_at = NOW()
+      UPDATE it_assistant.owner_mail_drafts SET status = 'sending', updated_at = NOW()
       WHERE id = ${id} AND owner_id = ${ownerId} AND status = 'draft'
         AND expires_at > ${new Date(nowMs).toISOString()}
       RETURNING *
@@ -246,7 +246,7 @@ export const pgMailDraftStore: MailDraftStore = {
   async finish(id, status, opts) {
     await ensureSchema();
     await getSql()`
-      UPDATE owner_mail_drafts
+      UPDATE it_assistant.owner_mail_drafts
       SET status = ${status}, error_code = ${opts?.errorCode ?? null},
           provider_message_id = ${opts?.providerMessageId ?? null}, updated_at = NOW()
       WHERE id = ${id}
@@ -255,7 +255,7 @@ export const pgMailDraftStore: MailDraftStore = {
   async cancel(id, ownerId) {
     await ensureSchema();
     const rows = await getSql()`
-      UPDATE owner_mail_drafts SET status = 'cancelled', updated_at = NOW()
+      UPDATE it_assistant.owner_mail_drafts SET status = 'cancelled', updated_at = NOW()
       WHERE id = ${id} AND owner_id = ${ownerId} AND status = 'draft' RETURNING id
     `;
     return rows.length > 0;

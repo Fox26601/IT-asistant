@@ -122,7 +122,7 @@ curl -sS -X POST "$PUBLIC_BASE_URL/webhooks/setup-telegram" \
 
 7. DM `@Symbolic_Bot` → `/owner` → put `chat_id` into `OWNER_TELEGRAM_CHAT_ID` if still wrong.
 
-**Notes:** Sessions + escalations use **Vercel Postgres / Neon** (`DATABASE_URL` — connected via Marketplace). Escalations Cron: `*/3 * * * *` → `/cron/escalations`. `maxDuration` = 60s.
+**Notes:** Sessions + escalations use Postgres schema `it_assistant` (`DATABASE_URL` / `POSTGRES_URL`). Runtime does not create tables. Escalations Cron: `*/3 * * * *` → `/cron/escalations`. After a database cutover, `GET /cron/rebuild-followups` with `Authorization: Bearer CRON_SECRET` rebuilds follow-ups from the site. `maxDuration` = 60s.
 
 ### Wire the website (HornyFans)
 
@@ -145,7 +145,7 @@ Owner-only commands (private chat, allowlisted owner):
 - `/mail to <address> [kiniks|gmail] <text>` drafts a letter to a third-party address (separate confirmation button).
 - `/support` shows the support inbox summary with a reply-draft button per waiting chat; `/reply <ref> <text>` drafts a manual reply.
 
-Every send is a two-step confirmation on the site (`mail.send`, `support.reply_chat`). The default mailbox is the personal Gmail: From is `SMTP_FROM` (`Danila.foxman@gmail.com`) via `SMTP_*`, and it needs its own confirmation button. The kiniks mailbox (`KINIKS_SMTP_FROM` = `kiniks@symbolicpleasures.com`) is used only when picked or typed. `MAIL_FROM` is the Resend From and is unused while Resend is unset. Sending is refused unless `OWNER_MAIL_ENABLED=true`; drafts and the summary keep working. Mail goes out through a policy layer (one recipient, no CR/LF, denylist, no attachments, Postgres quota of `OWNER_MAIL_HOURLY_LIMIT` per hour and `OWNER_MAIL_DAILY_LIMIT` per day). Draft tables `owner_mail_drafts` and `owner_reply_drafts` are created by `ensureSchema()`.
+Every send is a two-step confirmation on the site (`mail.send`, `support.reply_chat`). The default mailbox is the personal Gmail: From is `SMTP_FROM` (`Danila.foxman@gmail.com`) via `SMTP_*`, and it needs its own confirmation button. The kiniks mailbox (`KINIKS_SMTP_FROM` = `kiniks@symbolicpleasures.com`) is used only when picked or typed. `MAIL_FROM` is the Resend From and is unused while Resend is unset. Sending is refused unless `OWNER_MAIL_ENABLED=true`; drafts and the summary keep working. Mail goes out through a policy layer (one recipient, no CR/LF, denylist, no attachments, Postgres quota of `OWNER_MAIL_HOURLY_LIMIT` per hour and `OWNER_MAIL_DAILY_LIMIT` per day). Draft tables `it_assistant.owner_mail_drafts` and `it_assistant.owner_reply_drafts` must already exist; runtime does not create them.
 
 ### Owner dialogue (read-only)
 

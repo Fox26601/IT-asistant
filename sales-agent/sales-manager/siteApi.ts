@@ -188,6 +188,20 @@ export type EscalationStatusRow = {
   status: string;
   answer?: string | null;
   resolved_at?: string | null;
+  session_id?: string;
+  telegram_user_id?: string;
+  question?: string;
+  suppress_client_reply?: boolean;
+};
+
+export type EscalationFollowupRow = {
+  escalation_id: string;
+  status: string;
+  question: string;
+  answer?: string | null;
+  session_id: string;
+  telegram_user_id: string;
+  suppress_client_reply?: boolean;
 };
 
 const AVAIL_PROBE_TTL_MS = 60_000;
@@ -321,8 +335,17 @@ export async function checkEscalations(
   return { ok: true, status: lastStatus, data: rows };
 }
 
+function truthyFlag(value: unknown): boolean {
+  if (value === true || value === 1) return true;
+  if (typeof value === "string") {
+    const v = value.trim().toLowerCase();
+    return v === "true" || v === "1" || v === "yes";
+  }
+  return false;
+}
+
 /** answer is only meaningful when status=answered (handoff contract). */
-function normalizeEscalationStatusRow(
+export function normalizeEscalationStatusRow(
   r: Record<string, unknown>
 ): EscalationStatusRow {
   const status = String(r.status || "");
@@ -336,7 +359,57 @@ function normalizeEscalationStatusRow(
         : String(r.answer)
       : null,
     resolved_at: r.resolved_at == null ? null : String(r.resolved_at),
+    session_id: String(r.session_id || "").trim(),
+    telegram_user_id: String(r.telegram_user_id || "").trim(),
+    question: String(r.question || "").trim(),
+    suppress_client_reply: truthyFlag(r.suppress_client_reply),
   };
+}
+
+function rowsFromFollowupPayload(data: unknown): Record<string, unknown>[] {
+  if (Array.isArray(data)) {
+    return data.filter(
+      (row): row is Record<string, unknown> =>
+        Boolean(row) && typeof row === "object" && !Array.isArray(row)
+    );
+  }
+  if (data && typeof data === "object") {
+    const obj = data as Record<string, unknown>;
+    for (const key of ["followups", "escalations", "items"]) {
+      if (Array.isArray(obj[key])) return rowsFromFollowupPayload(obj[key]);
+    }
+  }
+  return [];
+}
+
+export function normalizeEscalationFollowupRow(
+  r: Record<string, unknown>
+): EscalationFollowupRow {
+  const status = String(r.status || "");
+  const answered = status.toLowerCase() === "answered";
+  return {
+    escalation_id: String(r.escalation_id || r.id || "").trim(),
+    status,
+    question: String(r.question || "").trim(),
+    answer: answered
+      ? r.answer == null
+        ? null
+        : String(r.answer)
+      : null,
+    session_id: String(r.session_id || "").trim(),
+    telegram_user_id: String(r.telegram_user_id || "").trim(),
+    suppress_client_reply: truthyFlag(r.suppress_client_reply),
+  };
+}
+
+/** Rebuild source. Does not read Neon. Never includes buyer_email. */
+export async function fetchEscalationFollowups(): Promise<SiteApiResult> {
+  const result = await siteFetch("/api/sales-agent/escalations/followups");
+  if (!result.ok) return result;
+  const rows = rowsFromFollowupPayload(result.data)
+    .map(normalizeEscalationFollowupRow)
+    .filter((row) => row.escalation_id);
+  return { ok: true, status: result.status, data: rows };
 }
 
 /** Remove hard_limits / limits_text so the model cannot quote them to buyers. */

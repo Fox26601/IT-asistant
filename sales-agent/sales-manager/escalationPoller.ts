@@ -62,12 +62,13 @@ Rules: paraphrase in the buyer's likely language (match the answer language if c
     : guarded.reply || SAFE_FOLLOWUP;
 }
 
-async function deliverToSession(input: {
+export async function deliverToSession(input: {
   escalationId: string;
   sessionId: string;
   question: string;
   answer: string;
   followUp: string;
+  suppressClientReply?: boolean;
 }): Promise<void> {
   const session = await getSessionById(input.sessionId);
   if (!session) {
@@ -75,6 +76,19 @@ async function deliverToSession(input: {
     console.warn(
       `[escalationPoller] session missing ${input.sessionId} for ${input.escalationId}`
     );
+    return;
+  }
+
+  if (input.suppressClientReply) {
+    await markDelivered(input.escalationId, input.sessionId);
+    await notifyOwnerEscalationAnswer({
+      sessionId: session.id,
+      channel: session.channel,
+      escalationId: input.escalationId,
+      question: input.question,
+      answer: input.answer,
+      deliveredToBuyer: false,
+    });
     return;
   }
 
@@ -117,6 +131,103 @@ async function deliverToSession(input: {
   });
 }
 
+async function deliverAnsweredRow(row: EscalationStatusRow): Promise<void> {
+  const answer = (row.answer || "").trim();
+  if (!answer) return;
+
+  await markAnswered(row.escalation_id, answer);
+
+  const linked = (await sessionsForEscalationId(row.escalation_id)).filter(
+    (r) => r.status === "answered" || r.status === "pending"
+  );
+  const targets =
+    linked.length > 0
+      ? linked.filter((r) => r.status !== "delivered")
+      : (await listPendingEscalations()).filter(
+          (r) => r.escalationId === row.escalation_id
+        );
+
+  for (const rec of targets) {
+    if (rec.status === "delivered") continue;
+    const followUp = row.suppress_client_reply
+      ? ""
+      : await paraphraseAnswer({
+          question: rec.question,
+          answer,
+        });
+    await deliverToSession({
+      escalationId: rec.escalationId,
+      sessionId: rec.sessionId,
+      question: rec.question,
+      answer,
+      followUp,
+      suppressClientReply: Boolean(row.suppress_client_reply),
+    });
+  }
+}
+
+async function deliverDismissedRow(row: EscalationStatusRow): Promise<void> {
+  await markDismissed(row.escalation_id);
+
+  const linked = (await sessionsForEscalationId(row.escalation_id)).filter(
+    (r) =>
+      r.status === "dismissed" ||
+      r.status === "pending" ||
+      r.status === "answered"
+  );
+  const targets = linked.filter((r) => r.status !== "delivered");
+
+  for (const rec of targets) {
+    if (rec.status === "delivered") continue;
+    const links = await resolveSiteLinks();
+    const followUp = row.suppress_client_reply
+      ? ""
+      : `The host could not confirm that from our catalog. If you still want to continue, please use the website: ${links.browse ?? links.book ?? config.siteBaseUrl}`;
+    await deliverToSession({
+      escalationId: rec.escalationId,
+      sessionId: rec.sessionId,
+      question: rec.question,
+      answer: "(dismissed by operator)",
+      followUp,
+      suppressClientReply: Boolean(row.suppress_client_reply),
+    });
+  }
+}
+
+/** Same buyer delivery the poller uses. Owner events and rebuild call this. */
+export async function applyEscalationStatusRow(
+  row: EscalationStatusRow
+): Promise<void> {
+  if (!row.escalation_id) return;
+  const status = String(row.status).toLowerCase();
+  if (status === "answered") {
+    await deliverAnsweredRow(row);
+    return;
+  }
+  if (status === "dismissed") {
+    await deliverDismissedRow(row);
+  }
+}
+
+/** Fetch one site escalation and run the poller delivery path. */
+export async function deliverEscalationFromSite(
+  escalationId: string
+): Promise<void> {
+  const id = escalationId.trim();
+  if (!id) return;
+  const result = await checkEscalations([id]);
+  if (!result.ok) {
+    if (result.error !== "not_available") {
+      console.warn("[escalationPoller] site check failed", result.error);
+    }
+    return;
+  }
+  const rows = (result.data as EscalationStatusRow[]) || [];
+  for (const row of rows) {
+    await applyEscalationStatusRow(row);
+  }
+}
+
 export async function pollEscalationsOnce(): Promise<void> {
   if (running) return;
   running = true;
@@ -134,66 +245,7 @@ export async function pollEscalationsOnce(): Promise<void> {
 
     const rows = (result.data as EscalationStatusRow[]) || [];
     for (const row of rows) {
-      if (!row.escalation_id) continue;
-      const status = String(row.status).toLowerCase();
-
-      if (status === "answered") {
-        const answer = (row.answer || "").trim();
-        if (!answer) continue;
-
-        await markAnswered(row.escalation_id, answer);
-
-        const linked = (await sessionsForEscalationId(row.escalation_id)).filter(
-          (r) => r.status === "answered" || r.status === "pending"
-        );
-        const targets =
-          linked.length > 0
-            ? linked.filter((r) => r.status !== "delivered")
-            : (await listPendingEscalations()).filter(
-                (r) => r.escalationId === row.escalation_id
-              );
-
-        for (const rec of targets) {
-          if (rec.status === "delivered") continue;
-          const followUp = await paraphraseAnswer({
-            question: rec.question,
-            answer,
-          });
-          await deliverToSession({
-            escalationId: rec.escalationId,
-            sessionId: rec.sessionId,
-            question: rec.question,
-            answer,
-            followUp,
-          });
-        }
-        continue;
-      }
-
-      if (status === "dismissed") {
-        await markDismissed(row.escalation_id);
-
-        const linked = (await sessionsForEscalationId(row.escalation_id)).filter(
-          (r) =>
-            r.status === "dismissed" ||
-            r.status === "pending" ||
-            r.status === "answered"
-        );
-        const targets = linked.filter((r) => r.status !== "delivered");
-
-        for (const rec of targets) {
-          if (rec.status === "delivered") continue;
-          const links = await resolveSiteLinks();
-          const followUp = `The host could not confirm that from our catalog. If you still want to continue, please use the website: ${links.browse ?? links.book ?? config.siteBaseUrl}`;
-          await deliverToSession({
-            escalationId: rec.escalationId,
-            sessionId: rec.sessionId,
-            question: rec.question,
-            answer: "(dismissed by operator)",
-            followUp,
-          });
-        }
-      }
+      await applyEscalationStatusRow(row);
     }
   } catch (err) {
     console.error("[escalationPoller] tick failed", err);

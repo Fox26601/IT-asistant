@@ -17,6 +17,7 @@ import {
   sendOwnerPrivateText,
 } from "../../messaging/ownerNotify.js";
 import { handleOwnerEvent } from "../../owner-assistant/ownerEventHandler.js";
+import { deliverEscalationFromSite } from "../../sales-manager/escalationPoller.js";
 import { pgAiCbStore } from "../../owner-assistant/aiOpaqueTokens.js";
 import { handleRenderDeploy } from "../../owner-assistant/renderDeploy.js";
 import {
@@ -333,6 +334,12 @@ export function createWebApp(deps: { renderEvidence?: DisputeRendererDeps } = {}
         aiCbStore: pgAiCbStore,
         ownerTelegramId: config.ownerUserIds[0] || config.ownerUserId || undefined,
         publicBaseUrl: config.publicBaseUrl,
+        deliverBuyerFollowUp: async (event) => {
+          const escalationId = String(
+            event.data.escalation_id || event.data.id || ""
+          ).trim();
+          if (escalationId) await deliverEscalationFromSite(escalationId);
+        },
       }
     );
     return c.json(result.body, result.status as 200);

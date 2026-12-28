@@ -4,6 +4,7 @@ import {
   extractActionButtons,
   formatOwnerEvent,
   parseOwnerEvent,
+  type OwnerEvent,
 } from "./eventFormat.js";
 import {
   OWNER_EVENT_MAX_BYTES,
@@ -32,6 +33,8 @@ export type OwnerEventDeps = {
   aiCbStore?: AiCbStore;
   ownerTelegramId?: string;
   publicBaseUrl?: string;
+  /** Same buyer delivery as the escalation poller. Poller remains the backup. */
+  deliverBuyerFollowUp?: (event: OwnerEvent) => Promise<void>;
 };
 
 export type OwnerEventResult = {
@@ -122,6 +125,20 @@ export async function handleOwnerEvent(
       /* the next retry sees a stale claim; the dispatcher dead-letters after its attempts */
     }
     return { status: 502, body: { ok: false, error: "telegram_send_failed" } };
+  }
+  if (
+    deps.deliverBuyerFollowUp &&
+    (event.type === "ai.escalation.answered" ||
+      event.type === "ai.escalation.dismissed")
+  ) {
+    try {
+      await deps.deliverBuyerFollowUp(event);
+    } catch (err) {
+      console.error(
+        "[owner-event] buyer follow-up failed",
+        err instanceof Error ? err.message : "error"
+      );
+    }
   }
   return { status: 200, body: { ok: true, deduped: false } };
 }

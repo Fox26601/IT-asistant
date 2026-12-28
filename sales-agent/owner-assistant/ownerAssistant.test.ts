@@ -137,6 +137,44 @@ test("missing headers and unconfigured secret fail closed", async () => {
   assert.equal(unconfigured.status, 503);
 });
 
+test("answered and dismissed escalation events run buyer follow-up after owner notify", async () => {
+  const delivered: string[] = [];
+  const answered = {
+    event_id: "esc-ans-1",
+    type: "ai.escalation.answered",
+    severity: "info",
+    occurred_at: "2026-12-03T06:59:00Z",
+    data: { escalation_id: "11111111-1111-1111-1111-111111111111" },
+  };
+  const deps = {
+    secrets: [SECRET],
+    store: memoryStore(),
+    send: async () => "sent" as const,
+    nowMs: NOW,
+    deliverBuyerFollowUp: async (event: { type: string; data: Record<string, unknown> }) => {
+      delivered.push(`${event.type}:${String(event.data.escalation_id || "")}`);
+    },
+  };
+  const first = await handleOwnerEvent(signed(JSON.stringify(answered)), deps);
+  const second = await handleOwnerEvent(signed(JSON.stringify(answered)), deps);
+  assert.equal(first.status, 200);
+  assert.equal(second.body.deduped, true);
+  assert.deepEqual(delivered, [
+    "ai.escalation.answered:11111111-1111-1111-1111-111111111111",
+  ]);
+
+  const dismissed = {
+    ...answered,
+    event_id: "esc-dis-1",
+    type: "ai.escalation.dismissed",
+  };
+  assert.equal(
+    (await handleOwnerEvent(signed(JSON.stringify(dismissed)), deps)).status,
+    200
+  );
+  assert.equal(delivered.length, 2);
+});
+
 test("duplicate event_id is delivered once", async () => {
   const sent: string[] = [];
   const store = memoryStore();
