@@ -158,6 +158,22 @@ test("Mini App HTML loads escalation detail and can open full stored text", () =
   assert.ok(!html.includes("onclick: () => openAiEscalationDrawer(esc)"), "list item no longer opens from preview");
 });
 
+test("ESC-288bb9 139-character request renders the open-full control", () => {
+  assert.equal(ESC_288_EXCERPT.length, 139);
+  assert.ok(ESC_288_EXCERPT.length < 280, "request is under the old preview gate");
+  const html = renderOwnerMiniAppHtml();
+  assert.ok(
+    html.includes('appendEscalationTextBlock(detailCard, "Запрос", requestText, "—", true)'),
+    "request always offers open-full"
+  );
+  assert.ok(html.includes("if (alwaysOpen || long)"), "open-full is not limited to long text");
+  assert.ok(
+    html.includes('replyStored ? replyText : ""'),
+    "empty model reply stays missing and gets no button"
+  );
+  assert.ok(html.includes("body.appendChild(el(\"div\", { class: \"esc-full-open\", text: full }))"));
+});
+
 test("Mini App detail route returns mapped full text and stays owner-only", async () => {
   const longEsc = baseEsc({
     context_excerpt: LONG_EXCERPT,

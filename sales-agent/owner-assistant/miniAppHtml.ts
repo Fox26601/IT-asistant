@@ -1248,7 +1248,7 @@ export function renderOwnerMiniAppHtml(): string {
 
   const ESC_TEXT_PREVIEW_CHARS = 280;
 
-  function appendEscalationTextBlock(card, label, text, emptyText) {
+  function appendEscalationTextBlock(card, label, text, emptyText, alwaysOpen) {
     card.appendChild(el("div", { class: "kpi-label", text: label }));
     const value = String(text || "");
     if (!value) {
@@ -1262,7 +1262,7 @@ export function renderOwnerMiniAppHtml(): string {
         text: value,
       })
     );
-    if (long) {
+    if (alwaysOpen || long) {
       card.appendChild(
         el("button", {
           class: "btn secondary",
@@ -1349,15 +1349,16 @@ export function renderOwnerMiniAppHtml(): string {
         el("div", { class: "kpi-label", text: "Тема" }),
         el("div", { class: "esc-full-text", text: esc.topic || "—" }),
       ]);
-      appendEscalationTextBlock(detailCard, "Запрос", requestText, "—");
+      appendEscalationTextBlock(detailCard, "Запрос", requestText, "—", true);
       if (esc.question && esc.question !== requestText) {
         appendEscalationTextBlock(detailCard, "Вопрос", esc.question, "—");
       }
       appendEscalationTextBlock(
         detailCard,
         "Ответ модели",
-        replyText,
-        "Ответ модели не сохранён"
+        replyStored ? replyText : "",
+        "Ответ модели не сохранён",
+        true
       );
       if (esc.proposed_answer) {
         appendEscalationTextBlock(detailCard, "Предложенный ответ", esc.proposed_answer, "—");
