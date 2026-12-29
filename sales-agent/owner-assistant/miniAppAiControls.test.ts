@@ -103,6 +103,8 @@ test("Mini App HTML ships escalation action buttons (no slash hint)", () => {
   assert.ok(!html.includes("в боте: /escalation"), "slash-command hint removed");
   assert.ok(html.includes("/webapp/api/ai/escalations/"), "detail/action API paths");
   assert.ok(html.includes("loadAiEscalationDetail"), "drawer loads detail route");
+  assert.ok(html.includes("esc.visitor_request"), "drawer reads visitor_request");
+  assert.ok(html.includes("esc.model_reply"), "drawer reads model_reply");
   assert.ok(html.includes("Открыть полностью"), "full stored text control");
   assert.ok(html.includes("Approve") || html.includes("✅ Approve"));
   assert.ok(html.includes("Handoff") || html.includes("👤 Handoff"));

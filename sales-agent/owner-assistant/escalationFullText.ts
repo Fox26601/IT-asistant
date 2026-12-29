@@ -1,19 +1,22 @@
 /**
  * Single mapping point for the owner Mini App full-text drawer.
  *
- * HornyFans owner detail, once HOR-125 lands, is expected to add:
- * - request_text: full stored visitor request
+ * HornyFans GET /api/owner/ai/escalations/{id} returns:
+ * - visitor_request: full stored visitor request
  * - model_reply: full stored model reply shown to the visitor
  *
- * Until those fields exist, the request is the longest stored request field
+ * The list endpoint stays short and does not include those fields.
+ * Empty model_reply means the reply was never stored.
+ *
+ * When those fields are absent, the request is the longest stored request field
  * already returned by the owner API (question, context_excerpt, context_messages).
- * The model reply is taken only from a dedicated reply field or from assistant
- * lines already stored in the excerpt. proposed_answer is the operator draft
- * and is not treated as the visitor-facing model reply.
+ * The model reply then comes from assistant lines already stored in the excerpt.
+ * proposed_answer is the operator draft and is not treated as the visitor-facing
+ * model reply.
  */
 import type { AiEscalation } from "./aiOwnerApi.js";
 
-export const HF_FULL_REQUEST_FIELDS = ["request_text", "full_request", "visitor_request"] as const;
+export const HF_FULL_REQUEST_FIELDS = ["visitor_request", "request_text", "full_request"] as const;
 export const HF_FULL_REPLY_FIELDS = ["model_reply", "full_reply", "reply_text"] as const;
 
 export const MODEL_REPLY_MISSING = "Ответ модели не сохранён";
@@ -76,6 +79,10 @@ function firstNonEmpty(raw: Record<string, unknown>, keys: readonly string[]): s
   return "";
 }
 
+function hasStringField(raw: Record<string, unknown>, key: string): boolean {
+  return typeof raw[key] === "string";
+}
+
 function longestText(values: string[]): string {
   let best = "";
   for (const value of values) {
@@ -124,14 +131,25 @@ export function mapOwnerEscalationFullText(raw: unknown): EscalationFullText {
   const messages = scrubOwnerEscalationText(formatContextMessages(rec.context_messages));
   const full_request = dedicatedRequest || longestText([question, excerpt, messages]);
 
-  const dedicatedReply = scrubOwnerEscalationText(firstNonEmpty(rec, HF_FULL_REPLY_FIELDS));
   const storedExcerpt = typeof rec.context_excerpt === "string" ? rec.context_excerpt : "";
   const excerptReply = scrubOwnerEscalationText(assistantReplyFromExcerpt(storedExcerpt));
-  const full_reply = dedicatedReply || excerptReply;
+  let full_reply = "";
+  if (hasStringField(rec, "model_reply")) {
+    // Empty model_reply means the reply was never stored. Do not reconstruct it.
+    full_reply = scrubOwnerEscalationText(rec.model_reply);
+  } else {
+    const dedicatedReply = scrubOwnerEscalationText(
+      firstNonEmpty(
+        rec,
+        HF_FULL_REPLY_FIELDS.filter((key) => key !== "model_reply")
+      )
+    );
+    full_reply = dedicatedReply || excerptReply;
+  }
   return {
     full_request,
     full_reply,
-    model_reply_stored: Boolean(full_reply),
+    model_reply_stored: Boolean(full_reply.trim()),
   };
 }
 
@@ -143,8 +161,12 @@ function scrubEscalationFields(esc: AiEscalation): AiEscalation {
     context_excerpt: scrubOwnerEscalationText(esc.context_excerpt),
     proposed_answer: scrubOwnerEscalationText(esc.proposed_answer),
     answer_text: scrubOwnerEscalationText(esc.answer_text),
-    request_text: esc.request_text ? scrubOwnerEscalationText(esc.request_text) : esc.request_text,
-    model_reply: esc.model_reply ? scrubOwnerEscalationText(esc.model_reply) : esc.model_reply,
+    visitor_request:
+      typeof esc.visitor_request === "string"
+        ? scrubOwnerEscalationText(esc.visitor_request)
+        : esc.visitor_request,
+    model_reply:
+      typeof esc.model_reply === "string" ? scrubOwnerEscalationText(esc.model_reply) : esc.model_reply,
   };
 }
 

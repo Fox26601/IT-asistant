@@ -1328,9 +1328,19 @@ export function renderOwnerMiniAppHtml(): string {
           el("button", { class: "btn secondary", text: "Закрыть", onclick: closeDrawer }),
         ])
       );
-      const requestText = esc.full_request || esc.context_excerpt || esc.question || "";
-      const replyStored = esc.model_reply_stored === true || Boolean(esc.full_reply);
-      const replyText = replyStored ? (esc.full_reply || "") : "";
+      const visitorRequest = typeof esc.visitor_request === "string" ? esc.visitor_request : "";
+      const requestText = visitorRequest.trim()
+        ? visitorRequest
+        : esc.full_request || esc.context_excerpt || esc.question || "";
+      const modelReplyPresent = typeof esc.model_reply === "string";
+      const replyStored = modelReplyPresent
+        ? Boolean(String(esc.model_reply).trim())
+        : esc.model_reply_stored === true || Boolean(esc.full_reply);
+      const replyText = modelReplyPresent
+        ? String(esc.model_reply || "")
+        : replyStored
+          ? esc.full_reply || ""
+          : "";
       const detailCard = el("div", { class: "card" }, [
         el("div", { class: "row" }, [
           el("span", { class: "badge", text: badges.join(" · ") || esc.status || "—" }),

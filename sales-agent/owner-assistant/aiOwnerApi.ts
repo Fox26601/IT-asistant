@@ -62,10 +62,12 @@ export type AiEscalation = {
   resolved_at?: string | null;
   resolved_by_email?: string | null;
   /**
-   * HornyFans HOR-125 detail fields. Mapping lives in escalationFullText.ts.
-   * Expected names: request_text, model_reply.
+   * HornyFans owner detail fields from GET /api/owner/ai/escalations/{id}.
+   * Mapping lives in escalationFullText.ts. Canonical names: visitor_request, model_reply.
+   * The list endpoint stays short and does not include these fields.
+   * Empty model_reply means the reply was never stored.
    */
-  request_text?: string;
+  visitor_request?: string;
   model_reply?: string;
   context_messages?: unknown;
 };
@@ -326,8 +328,14 @@ function asEscalation(raw: Record<string, unknown>): AiEscalation {
     resolved_at: raw.resolved_at == null ? null : String(raw.resolved_at),
     resolved_by_email:
       raw.resolved_by_email == null ? null : String(raw.resolved_by_email),
-    request_text: firstRawString(raw, ["request_text", "full_request", "visitor_request"]),
-    model_reply: firstRawString(raw, ["model_reply", "full_reply", "reply_text"]),
+    visitor_request:
+      typeof raw.visitor_request === "string"
+        ? raw.visitor_request
+        : firstRawString(raw, ["request_text", "full_request"]),
+    model_reply:
+      typeof raw.model_reply === "string"
+        ? raw.model_reply
+        : firstRawString(raw, ["full_reply", "reply_text"]),
     context_messages: raw.context_messages,
   };
 }
