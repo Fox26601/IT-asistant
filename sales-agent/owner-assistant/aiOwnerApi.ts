@@ -61,6 +61,13 @@ export type AiEscalation = {
   version?: number;
   resolved_at?: string | null;
   resolved_by_email?: string | null;
+  /**
+   * HornyFans HOR-125 detail fields. Mapping lives in escalationFullText.ts.
+   * Expected names: request_text, model_reply.
+   */
+  request_text?: string;
+  model_reply?: string;
+  context_messages?: unknown;
 };
 
 export type AiRuleMatch = {
@@ -319,7 +326,18 @@ function asEscalation(raw: Record<string, unknown>): AiEscalation {
     resolved_at: raw.resolved_at == null ? null : String(raw.resolved_at),
     resolved_by_email:
       raw.resolved_by_email == null ? null : String(raw.resolved_by_email),
+    request_text: firstRawString(raw, ["request_text", "full_request", "visitor_request"]),
+    model_reply: firstRawString(raw, ["model_reply", "full_reply", "reply_text"]),
+    context_messages: raw.context_messages,
   };
+}
+
+function firstRawString(raw: Record<string, unknown>, keys: string[]): string | undefined {
+  for (const key of keys) {
+    const value = raw[key];
+    if (typeof value === "string" && value.trim()) return value;
+  }
+  return undefined;
 }
 
 export async function fetchAiEscalations(
