@@ -228,6 +228,20 @@ export function renderOwnerMiniAppHtml(): string {
       gap: 12px;
     }
     .drawer.open { display: flex; }
+    .esc-full-text {
+      white-space: pre-wrap;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+    }
+    .esc-preview {
+      max-height: 7.2em;
+      overflow: hidden;
+    }
+    .esc-full-open {
+      white-space: pre-wrap;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+    }
     .err-banner {
       background: rgba(248, 113, 113, 0.16);
       border: 1px solid rgba(248, 113, 113, 0.35);
@@ -1232,6 +1246,68 @@ export function renderOwnerMiniAppHtml(): string {
     }
   }
 
+  const ESC_TEXT_PREVIEW_CHARS = 280;
+
+  function appendEscalationTextBlock(card, label, text, emptyText) {
+    card.appendChild(el("div", { class: "kpi-label", text: label }));
+    const value = String(text || "");
+    if (!value) {
+      card.appendChild(el("div", { class: "muted", text: emptyText || "—" }));
+      return;
+    }
+    const long = value.length > ESC_TEXT_PREVIEW_CHARS;
+    card.appendChild(
+      el("div", {
+        class: long ? "esc-full-text esc-preview" : "esc-full-text",
+        text: value,
+      })
+    );
+    if (long) {
+      card.appendChild(
+        el("button", {
+          class: "btn secondary",
+          text: "Открыть полностью",
+          onclick: () => openEscalationFullText(label, value),
+        })
+      );
+    }
+  }
+
+  function openEscalationFullText(label, text) {
+    const full = String(text || "");
+    openSheet((box) => {
+      box.appendChild(
+        el("div", { class: "sheet-head" }, [
+          el("strong", { text: label }),
+          el("button", { class: "btn secondary", text: "Закрыть", onclick: closeSheet }),
+        ])
+      );
+      const body = el("div", { class: "sheet-body" });
+      body.appendChild(el("div", { class: "esc-full-open", text: full }));
+      box.appendChild(body);
+    });
+  }
+
+  async function loadAiEscalationDetail(id) {
+    haptic("impact", "light");
+    openDrawer((box) => box.appendChild(el("div", { class: "card", text: "Загрузка эскалации…" })));
+    try {
+      const res = await api("/webapp/api/ai/escalations/" + encodeURIComponent(id));
+      if (!res || !res.escalation) throw new Error("Нет данных эскалации");
+      openAiEscalationDrawer(res.escalation);
+    } catch (e) {
+      openDrawer((box) => {
+        box.appendChild(
+          el("div", { class: "row" }, [
+            el("strong", { text: "Эскалация" }),
+            el("button", { class: "btn secondary", text: "Закрыть", onclick: closeDrawer }),
+          ])
+        );
+        box.appendChild(el("div", { class: "err-banner", text: (e && e.message) || String(e) }));
+      });
+    }
+  }
+
   function openAiEscalationDrawer(esc) {
     haptic("impact", "light");
     openDrawer((box) => {
@@ -1252,23 +1328,44 @@ export function renderOwnerMiniAppHtml(): string {
           el("button", { class: "btn secondary", text: "Закрыть", onclick: closeDrawer }),
         ])
       );
-      box.appendChild(
-        el("div", { class: "card" }, [
-          el("div", { class: "row" }, [
-            el("span", { class: "badge", text: badges.join(" · ") || esc.status || "—" }),
-            statusEl,
-          ]),
-          el("div", { class: "kpi-label", text: "Тема" }),
-          el("div", { text: esc.topic || "—" }),
-          el("div", { class: "kpi-label", text: "Вопрос" }),
-          el("div", { text: esc.question || "—" }),
-          el("div", { class: "kpi-label", text: "Предложенный ответ" }),
-          el("div", { text: esc.proposed_answer || esc.answer_text || "—" }),
-          esc.context_excerpt
-            ? el("div", { class: "muted", text: esc.context_excerpt })
-            : null,
-        ])
+      const visitorRequest = typeof esc.visitor_request === "string" ? esc.visitor_request : "";
+      const requestText = visitorRequest.trim()
+        ? visitorRequest
+        : esc.full_request || esc.context_excerpt || esc.question || "";
+      const modelReplyPresent = typeof esc.model_reply === "string";
+      const replyStored = modelReplyPresent
+        ? Boolean(String(esc.model_reply).trim())
+        : esc.model_reply_stored === true || Boolean(esc.full_reply);
+      const replyText = modelReplyPresent
+        ? String(esc.model_reply || "")
+        : replyStored
+          ? esc.full_reply || ""
+          : "";
+      const detailCard = el("div", { class: "card" }, [
+        el("div", { class: "row" }, [
+          el("span", { class: "badge", text: badges.join(" · ") || esc.status || "—" }),
+          statusEl,
+        ]),
+        el("div", { class: "kpi-label", text: "Тема" }),
+        el("div", { class: "esc-full-text", text: esc.topic || "—" }),
+      ]);
+      appendEscalationTextBlock(detailCard, "Запрос", requestText, "—");
+      if (esc.question && esc.question !== requestText) {
+        appendEscalationTextBlock(detailCard, "Вопрос", esc.question, "—");
+      }
+      appendEscalationTextBlock(
+        detailCard,
+        "Ответ модели",
+        replyText,
+        "Ответ модели не сохранён"
       );
+      if (esc.proposed_answer) {
+        appendEscalationTextBlock(detailCard, "Предложенный ответ", esc.proposed_answer, "—");
+      }
+      if (esc.answer_text) {
+        appendEscalationTextBlock(detailCard, "Ответ оператора", esc.answer_text, "—");
+      }
+      box.appendChild(detailCard);
 
       if (!open) {
         box.appendChild(
@@ -1399,7 +1496,7 @@ export function renderOwnerMiniAppHtml(): string {
       items.forEach((esc) => {
         const row = el("div", { class: "list-item" }, [
           el("div", {
-            onclick: () => openAiEscalationDrawer(esc),
+            onclick: () => loadAiEscalationDetail(esc.id),
           }, [
             el("div", { class: "row" }, [
               el("strong", { text: escShortLabel(esc.id) }),

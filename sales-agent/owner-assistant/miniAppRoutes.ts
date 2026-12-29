@@ -60,6 +60,7 @@ import {
   type AiRuleSnapshot,
 } from "./aiOwnerApi.js";
 import { filterEscalations } from "./escalationCards.js";
+import { presentMiniAppEscalation } from "./escalationFullText.js";
 import {
   AI_ESC_ACTIONS,
   AI_RULE_ACTIONS,
@@ -765,10 +766,11 @@ export function mountMiniAppRoutes(app: Hono, overrides: Partial<MiniAppDeps> = 
       const limitRaw = Number(c.req.query("limit") || 40);
       const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.trunc(limitRaw), 1), 100) : 40;
       const { items, generatedAt } = await auth.deps.aiEscalations(auth.ownerId, limit);
-      const openItems = filterEscalations(items, "open", auth.ownerId);
+      const presented = items.map(presentMiniAppEscalation);
+      const openItems = filterEscalations(presented, "open", auth.ownerId);
       return c.json({
         ok: true,
-        items,
+        items: presented,
         open_count: openItems.length,
         generated_at: generatedAt,
       });
@@ -785,7 +787,8 @@ export function mountMiniAppRoutes(app: Hono, overrides: Partial<MiniAppDeps> = 
       return c.json({ ok: false, error: "bad_request", message: "Некорректный ID эскалации." }, 400);
     }
     try {
-      return c.json({ ok: true, escalation: await auth.deps.aiEscalationDetail(auth.ownerId, id) });
+      const escalation = presentMiniAppEscalation(await auth.deps.aiEscalationDetail(auth.ownerId, id));
+      return c.json({ ok: true, escalation });
     } catch (err) {
       return mapApiError(c, err);
     }
@@ -838,6 +841,9 @@ export function mountMiniAppRoutes(app: Hono, overrides: Partial<MiniAppDeps> = 
       if (!result.ok) {
         const status = result.error === "bad_request" ? 400 : 502;
         return c.json(result, status as 400);
+      }
+      if (result.executed && result.escalation) {
+        return c.json({ ...result, escalation: presentMiniAppEscalation(result.escalation) });
       }
       return c.json(result);
     } catch (err) {

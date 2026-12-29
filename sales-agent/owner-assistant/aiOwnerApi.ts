@@ -61,6 +61,15 @@ export type AiEscalation = {
   version?: number;
   resolved_at?: string | null;
   resolved_by_email?: string | null;
+  /**
+   * HornyFans owner detail fields from GET /api/owner/ai/escalations/{id}.
+   * Mapping lives in escalationFullText.ts. Canonical names: visitor_request, model_reply.
+   * The list endpoint stays short and does not include these fields.
+   * Empty model_reply means the reply was never stored.
+   */
+  visitor_request?: string;
+  model_reply?: string;
+  context_messages?: unknown;
 };
 
 export type AiRuleMatch = {
@@ -319,7 +328,24 @@ function asEscalation(raw: Record<string, unknown>): AiEscalation {
     resolved_at: raw.resolved_at == null ? null : String(raw.resolved_at),
     resolved_by_email:
       raw.resolved_by_email == null ? null : String(raw.resolved_by_email),
+    visitor_request:
+      typeof raw.visitor_request === "string"
+        ? raw.visitor_request
+        : firstRawString(raw, ["request_text", "full_request"]),
+    model_reply:
+      typeof raw.model_reply === "string"
+        ? raw.model_reply
+        : firstRawString(raw, ["full_reply", "reply_text"]),
+    context_messages: raw.context_messages,
   };
+}
+
+function firstRawString(raw: Record<string, unknown>, keys: string[]): string | undefined {
+  for (const key of keys) {
+    const value = raw[key];
+    if (typeof value === "string" && value.trim()) return value;
+  }
+  return undefined;
 }
 
 export async function fetchAiEscalations(
