@@ -1,6 +1,7 @@
 import { config } from "../config/env.js";
 import { OwnerApiError, type OwnerApiDeps, ownerApiErrorText } from "./ownerApi.js";
 import { redactSecrets } from "../shared/security/redact.js";
+import { P0_REASON_REQUIRED } from "./escalationDismissReasons.js";
 
 export { OwnerApiError, ownerApiErrorText };
 
@@ -70,6 +71,9 @@ export type AiEscalation = {
   visitor_request?: string;
   model_reply?: string;
   context_messages?: unknown;
+  /** Detail-only HornyFans fields: whether dismiss needs a fixed P0 reason. */
+  is_p0?: boolean;
+  p0_dismiss_reasons?: string[];
 };
 
 export type AiRuleMatch = {
@@ -197,8 +201,10 @@ function authHeaders(telegramId: string, deps: AiOwnerApiDeps = {}): Record<stri
 async function mapHttpError(res: Response): Promise<OwnerApiError> {
   let code = "";
   try {
-    const body = (await res.json()) as { error?: unknown };
+    const body = (await res.json()) as { error?: unknown; message?: unknown };
     if (typeof body?.error === "string") code = body.error.trim();
+    // Execute wraps apply errors as { error: "action_failed", message }.
+    if (code === "action_failed" && body.message === P0_REASON_REQUIRED) code = P0_REASON_REQUIRED;
   } catch {
     /* non-json */
   }
@@ -337,6 +343,10 @@ function asEscalation(raw: Record<string, unknown>): AiEscalation {
         ? raw.model_reply
         : firstRawString(raw, ["full_reply", "reply_text"]),
     context_messages: raw.context_messages,
+    is_p0: typeof raw.is_p0 === "boolean" ? raw.is_p0 : undefined,
+    p0_dismiss_reasons: Array.isArray(raw.p0_dismiss_reasons)
+      ? raw.p0_dismiss_reasons.filter((r): r is string => typeof r === "string" && r.trim() !== "")
+      : undefined,
   };
 }
 
