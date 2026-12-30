@@ -242,6 +242,7 @@ export function renderOwnerMiniAppHtml(): string {
       word-break: break-word;
       overflow-wrap: anywhere;
     }
+    .esc-reason { width: 100%; min-height: 44px; justify-content: flex-start; font-size: 14px; }
     .err-banner {
       background: rgba(248, 113, 113, 0.16);
       border: 1px solid rgba(248, 113, 113, 0.35);
@@ -650,8 +651,13 @@ export function renderOwnerMiniAppHtml(): string {
     } catch {}
   }
 
+  let onSheetClosed = null;
+
   function closeSheet() {
     state.sheetOpen = false;
+    const closed = onSheetClosed;
+    onSheetClosed = null;
+    if (closed) closed();
     if (editSheet) {
       editSheet.classList.remove("open");
       editSheet.innerHTML = "";
@@ -662,6 +668,9 @@ export function renderOwnerMiniAppHtml(): string {
 
   function openSheet(renderFn) {
     if (!editSheet || !sheetBackdrop) return;
+    const closed = onSheetClosed;
+    onSheetClosed = null;
+    if (closed) closed();
     editSheet.innerHTML = "";
     renderFn(editSheet);
     sheetBackdrop.classList.add("open");
@@ -1221,10 +1230,71 @@ export function renderOwnerMiniAppHtml(): string {
     return /refund|chargeback|dispute|возврат|деньги|спор|legal|юрист/.test(blob);
   }
 
+  /** Resolves with the chosen P0 reason code, or null when the sheet is closed. */
+  function pickP0DismissReason(esc, action, reasons) {
+    return new Promise((resolve) => {
+      let picked = null;
+      openSheet((box) => {
+        box.appendChild(
+          el("div", { class: "sheet-head" }, [
+            el("strong", { text: action === "close" ? "✔ Причина закрытия" : "🗑 Причина отклонения" }),
+            el("span", { class: "badge danger", text: "P0" }),
+          ])
+        );
+        const body = el("div", { class: "sheet-body" }, [
+          el("div", {
+            class: "muted",
+            text: escShortLabel(esc.id) + ": для P0 нужна причина. Выбор сразу закрывает эскалацию без ответа клиенту." +
+              (reasons.some((r) => r.code === "needs_human") ? " «Нужен человек» забирает диалог у AI и оставляет её открытой." : ""),
+          }),
+        ]);
+        reasons.forEach((r) => {
+          body.appendChild(
+            el("button", {
+              class: "btn secondary esc-reason",
+              type: "button",
+              "data-reason": r.code,
+              text: r.label,
+              onclick: () => {
+                picked = r.code;
+                closeSheet();
+              },
+            })
+          );
+        });
+        box.appendChild(body);
+        box.appendChild(
+          el("div", { class: "sheet-footer" }, [
+            el("button", { class: "btn secondary", type: "button", text: "⬅️ Назад", onclick: closeSheet }),
+          ])
+        );
+      });
+      onSheetClosed = () => resolve(picked);
+    });
+  }
+
+  function p0DismissReasons(esc) {
+    return Array.isArray(esc.dismiss_reason_options) && esc.dismiss_reason_options.length
+      ? esc.dismiss_reason_options
+      : null;
+  }
+
+  async function runP0Dismiss(esc, action, reasons) {
+    const reason = await pickP0DismissReason(esc, action, reasons);
+    if (!reason) return null;
+    return runAiEscAction(esc, action, { p0_reason: reason });
+  }
+
   async function runAiEscAction(esc, action, extra) {
     const payload = Object.assign({ action: action }, extra || {});
     const path = "/webapp/api/ai/escalations/" + encodeURIComponent(esc.id) + "/action";
     let res = await api(path, { method: "POST", body: payload });
+    if (res && res.needs_reason) {
+      if (payload.p0_reason || !Array.isArray(res.reasons) || !res.reasons.length) {
+        throw new Error("Причина не принята. Обнови карточку и повтори.");
+      }
+      return runP0Dismiss(esc, action, res.reasons);
+    }
     if (res && res.needs_confirm) {
       const ok = await confirmDialog(
         "Тема денег/спора. Подтвердить отправку ответа клиентскому AI-контуру?"
@@ -1239,6 +1309,7 @@ export function renderOwnerMiniAppHtml(): string {
   async function refreshAiAfterAction(res) {
     await loadAiEscalationsSoft();
     if (res && res.escalation) {
+      renderCurrent();
       openAiEscalationDrawer(res.escalation);
     } else {
       closeDrawer();
@@ -1312,7 +1383,8 @@ export function renderOwnerMiniAppHtml(): string {
     haptic("impact", "light");
     openDrawer((box) => {
       const badges = [];
-      if (esc.priority === 0) badges.push("P0");
+      const p0Reasons = p0DismissReasons(esc);
+      if (p0Reasons || esc.priority === 0) badges.push("P0");
       else if (esc.priority >= 2) badges.push("P2");
       else badges.push("P1");
       if ((Number(esc.occurrences) || 0) >= 3) badges.push("Hot ×" + esc.occurrences);
@@ -1429,6 +1501,7 @@ export function renderOwnerMiniAppHtml(): string {
       });
 
       addAct("🗑 Dismiss", "danger", async () => {
+        if (p0Reasons) return runP0Dismiss(esc, "dismiss", p0Reasons);
         const ok = await confirmDialog("Отклонить эскалацию без ответа клиенту?");
         if (!ok) return null;
         return runAiEscAction(esc, "dismiss", { reason: "dismissed" });
@@ -1441,6 +1514,7 @@ export function renderOwnerMiniAppHtml(): string {
       });
 
       addAct("✔ Close", "secondary", async () => {
+        if (p0Reasons) return runP0Dismiss(esc, "close", p0Reasons);
         const ok = await confirmDialog("Закрыть эскалацию (dismiss reason=closed)?");
         if (!ok) return null;
         return runAiEscAction(esc, "close");

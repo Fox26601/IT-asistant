@@ -17,6 +17,7 @@ import {
   shortRef,
 } from "./textSafety.js";
 import { resolveMiniAppUrl } from "./miniAppAuth.js";
+import { DISMISS_REASONS } from "./escalationDismissReasons.js";
 
 export type EscalationFilter = "open" | "mine" | "snoozed" | "waiting_ai" | "all";
 export type EscalationSort = "newest" | "oldest" | "hot" | "sla";
@@ -366,13 +367,10 @@ export function formatDismissReasonsKeyboard(
 ): Promise<InlineKeyboard> {
   return (async () => {
     const kb = new InlineKeyboard();
-    const reasons: Array<[string, string]> = [
-      ["already_in_rules", "Уже в правилах"],
-      ["irrelevant", "Нерелевантно"],
-      ["spam", "Спам"],
-      ["need_human", "Нужен человек"],
-      ["other", "Другое…"],
-    ];
+    const reasons: Array<[string, string]> = DISMISS_REASONS.map((r) => [
+      r.botCode,
+      r.botCode === "other" ? r.label + "…" : r.label,
+    ]);
     for (const [code, label] of reasons) {
       kb.text(
         label,

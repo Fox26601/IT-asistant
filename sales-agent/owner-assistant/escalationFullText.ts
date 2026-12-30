@@ -15,6 +15,11 @@
  * model reply.
  */
 import type { AiEscalation } from "./aiOwnerApi.js";
+import {
+  p0DismissReasonOptions,
+  requiresP0DismissReason,
+  type DismissReasonOption,
+} from "./escalationDismissReasons.js";
 
 export const HF_FULL_REQUEST_FIELDS = ["visitor_request", "request_text", "full_request"] as const;
 export const HF_FULL_REPLY_FIELDS = ["model_reply", "full_reply", "reply_text"] as const;
@@ -50,7 +55,11 @@ export type EscalationFullText = {
   model_reply_stored: boolean;
 };
 
-export type MiniAppEscalation = Omit<AiEscalation, "resolved_by_email"> & EscalationFullText;
+export type MiniAppEscalation = Omit<AiEscalation, "resolved_by_email"> &
+  EscalationFullText & {
+    /** Present only when dismiss/close needs a P0 reason. */
+    dismiss_reason_options?: DismissReasonOption[];
+  };
 
 export function scrubOwnerEscalationText(value: unknown): string {
   if (value === null || value === undefined) return "";
@@ -177,5 +186,6 @@ export function presentMiniAppEscalation(esc: AiEscalation): MiniAppEscalation {
   const out: Record<string, unknown> = { ...scrubbed, ...mapped };
   for (const key of PII_KEYS) delete out[key];
   delete out.resolved_by_email;
+  if (requiresP0DismissReason(esc)) out.dismiss_reason_options = p0DismissReasonOptions(esc);
   return out as MiniAppEscalation;
 }

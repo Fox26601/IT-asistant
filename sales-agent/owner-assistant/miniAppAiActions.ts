@@ -12,6 +12,13 @@ import {
   type AiRuleSnapshot,
 } from "./aiOwnerApi.js";
 import { OwnerApiError } from "./ownerApi.js";
+import {
+  isP0DismissReason,
+  P0_REASON_REQUIRED,
+  p0DismissReasonOptions,
+  requiresP0DismissReason,
+  type DismissReasonOption,
+} from "./escalationDismissReasons.js";
 
 export const AI_ESC_ACTIONS = [
   "approve",
@@ -40,7 +47,12 @@ export function isRuleId(id: string): boolean {
 export type AiEscActionResult =
   | { ok: true; executed: true; status: string; escalation: AiEscalation }
   | { ok: true; executed: false; needs_confirm: true; reason: string; preview?: string }
+  | { ok: true; executed: false; needs_reason: true; reasons: DismissReasonOption[] }
   | { ok: false; error: string; message: string };
+
+function needsDismissReason(esc: AiEscalation): AiEscActionResult {
+  return { ok: true, executed: false, needs_reason: true, reasons: p0DismissReasonOptions(esc) };
+}
 
 export async function runMiniAppEscalationAction(
   ownerId: string,
@@ -49,6 +61,7 @@ export async function runMiniAppEscalationAction(
     action: AiEscMiniAction;
     answer_text?: string;
     reason?: string;
+    p0_reason?: string;
     confirm?: boolean;
   },
   deps: {
@@ -88,14 +101,36 @@ export async function runMiniAppEscalationAction(
       reason: action === "approve_edit" ? "approved_edit" : "approved",
     });
   } else if (action === "dismiss" || action === "close") {
-    const reason =
-      action === "close"
-        ? "closed"
-        : String(input.reason || "dismissed").trim().slice(0, 120) || "dismissed";
-    await deps.runAction(ownerId, "ai.escalation.dismiss", {
-      escalation_id: esc.id,
-      reason,
-    });
+    const picked = String(input.p0_reason || "").trim();
+    if (picked || requiresP0DismissReason(esc)) {
+      if (!isP0DismissReason(esc, picked)) return needsDismissReason(esc);
+      if (picked === "needs_human") {
+        // Same as the bot. HornyFans silences the AI only while the row stays open.
+        await deps.runAction(ownerId, "ai.escalation.handoff_human", { escalation_id: esc.id });
+      } else {
+        // Same call as the bot: runAiAction performs the HornyFans confirm step.
+        await deps.runAction(ownerId, "ai.escalation.dismiss", {
+          escalation_id: esc.id,
+          reason: picked,
+        });
+      }
+    } else {
+      const reason =
+        action === "close"
+          ? "closed"
+          : String(input.reason || "dismissed").trim().slice(0, 120) || "dismissed";
+      try {
+        await deps.runAction(ownerId, "ai.escalation.dismiss", {
+          escalation_id: esc.id,
+          reason,
+        });
+      } catch (err) {
+        if (err instanceof OwnerApiError && err.code === P0_REASON_REQUIRED) {
+          return needsDismissReason(esc);
+        }
+        throw err;
+      }
+    }
   } else if (action === "handoff") {
     await deps.runAction(ownerId, "ai.escalation.handoff_human", {
       escalation_id: esc.id,

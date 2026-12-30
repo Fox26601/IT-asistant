@@ -812,6 +812,7 @@ export function mountMiniAppRoutes(app: Hono, overrides: Partial<MiniAppDeps> = 
       action?: string;
       answer_text?: string;
       reason?: string;
+      p0_reason?: string;
       confirm?: boolean;
     } = {};
     try {
@@ -831,6 +832,7 @@ export function mountMiniAppRoutes(app: Hono, overrides: Partial<MiniAppDeps> = 
           action: action as AiEscMiniAction,
           answer_text: typeof body.answer_text === "string" ? body.answer_text : undefined,
           reason: typeof body.reason === "string" ? body.reason : undefined,
+          p0_reason: typeof body.p0_reason === "string" ? body.p0_reason : undefined,
           confirm: body.confirm === true,
         },
         {
