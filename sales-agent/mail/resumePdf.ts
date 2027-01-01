@@ -9,9 +9,9 @@ import { basename } from "node:path";
 export const RESUME_PDF_FILENAME = "Daniil_Gorlov_CV.pdf";
 export const RESUME_PDF_URL =
   "https://cvgorlov.vercel.app/resume/Daniil_Gorlov_CV.pdf";
-export const RESUME_PDF_SIZE = 205940;
+export const RESUME_PDF_SIZE = 214086;
 export const RESUME_PDF_SHA256 =
-  "5da86fdc10200fecdd1b7e44cf75f6940a5a3c4c509e7ed869165c81a2b49d8a";
+  "ebfdebd330fee8b09ad91c3b9a572bdbe14c18d8167622cf45f9a83cf627f970";
 export const RESUME_PDF_MAGIC = "%PDF-1.3";
 
 export type ResumePdfErrorCode =
