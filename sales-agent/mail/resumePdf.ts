@@ -9,10 +9,10 @@ import { basename } from "node:path";
 export const RESUME_PDF_FILENAME = "Daniil_Gorlov_CV.pdf";
 export const RESUME_PDF_URL =
   "https://cvgorlov.vercel.app/resume/Daniil_Gorlov_CV.pdf";
-export const RESUME_PDF_SIZE = 214086;
+export const RESUME_PDF_SIZE = 590371;
 export const RESUME_PDF_SHA256 =
-  "ebfdebd330fee8b09ad91c3b9a572bdbe14c18d8167622cf45f9a83cf627f970";
-export const RESUME_PDF_MAGIC = "%PDF-1.3";
+  "74d9f4cec0b15ba4f4e7d104b8c2580d9d7cc8a6133f71b940c57427ecb27873";
+export const RESUME_PDF_MAGIC = "%PDF-1.7";
 
 export type ResumePdfErrorCode =
   | "resume_pdf_missing"
@@ -37,7 +37,7 @@ export function looksLikePdf(buf: Buffer): boolean {
   return buf.length >= 5 && buf.subarray(0, 5).toString("latin1") === "%PDF-";
 }
 
-/** Throws unless buf is the canonical resume PDF (size, PDF 1.3 header, SHA-256). */
+/** Throws unless buf is the canonical resume PDF (size, PDF header, SHA-256). */
 export function assertResumePdf(buf: Buffer): void {
   if (!buf.length) {
     throw new ResumePdfError("resume_pdf_missing", "resume PDF is empty");
