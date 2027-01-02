@@ -66,7 +66,7 @@ async function canonicalResume(): Promise<Buffer> {
 test("canonical resume PDF matches the expected size, header, and hash", async () => {
   const pdf = await canonicalResume();
   assert.equal(pdf.length, RESUME_PDF_SIZE);
-  assert.equal(pdf.subarray(0, 8).toString("latin1"), "%PDF-1.3");
+  assert.equal(pdf.subarray(0, 8).toString("latin1"), "%PDF-1.7");
   assert.equal(sha256Hex(pdf), RESUME_PDF_SHA256);
   assertResumePdf(pdf);
 });
